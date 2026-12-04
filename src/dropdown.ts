@@ -21,6 +21,7 @@ const paths: Record<string, string> = {
 	open: "M4 5h6l2 3h8v12H4z",
 	beat: "M3 12h4l3-8 4 16 3-8h4",
 	theme: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 3v18",
+	global: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18",
 	control: "M4 7h16M4 17h16M8 4v6m8 4v6",
 	edit: "m4 16-1 5 5-1L20 8l-4-4ZM14 6l4 4",
 	perform: "M7 4l12 8-12 8z",
