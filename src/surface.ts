@@ -508,7 +508,11 @@ export class ControlSurface {
 					this.pointerRect = rect
 					this.stageWidth = width
 					const scale = rect.width / this.stageLayoutWidth || 1
-					const playing = playingLayout(width, Math.min(rect.width, innerWidth))
+					const fit = this.options.fitHeight !== false
+					const playing = playingLayout(
+						width,
+						fit ? Math.min(rect.width || width, innerWidth) : width
+					)
 					const toolbarScale =
 						this.toolbar.getBoundingClientRect().width / this.toolbar.offsetWidth || 1
 					if (
@@ -1111,10 +1115,7 @@ export class ControlSurface {
 				}) ?? (() => {})
 			)
 		}
-		if (
-			this.movingWidget &&
-			(!this.editing || !configurations.includes(this.movingWidget))
-		) {
+		if (this.movingWidget && (!this.editing || !configurations.includes(this.movingWidget))) {
 			this.movingWidget = undefined
 			this.movingLabel = ""
 		}
@@ -2565,7 +2566,8 @@ export class ControlSurface {
 	}
 	private addXY(): void {
 		const previousFocus =
-			document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+			document.activeElement instanceof HTMLElement &&
+			document.activeElement !== document.body
 				? document.activeElement
 				: null
 		const numeric = this.options.bindings.filter(
@@ -2824,7 +2826,8 @@ export class ControlSurface {
 
 	private addVisualiser(): void {
 		const previousFocus =
-			document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+			document.activeElement instanceof HTMLElement &&
+			document.activeElement !== document.body
 				? document.activeElement
 				: null
 		const dialog = document.createElement("dialog"),
