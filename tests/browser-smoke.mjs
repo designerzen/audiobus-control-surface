@@ -757,14 +757,26 @@ try {
 	await page.waitForFunction(() => window.surfaceSmoke.values.tab[0] === 7)
 	await page.keyboard.press("Delete")
 	await page.waitForFunction(() => window.surfaceSmoke.values.tab[0] === -1)
-	const revealAction = async (action) =>
-		page.evaluate((action) => {
+	const revealAction = async (action) => {
+		if (action === "Resize") {
+			await page.evaluate(() => {
+				const { surface } = window.surfaceSmoke
+				surface.focusLayout(
+					surface.options.state.widgets.find((w) => w.key === "density"),
+					"Resize"
+				)
+			})
+			return
+		}
+		await page.evaluate(() => {
 			const { surface } = window.surfaceSmoke
 			surface.focusLayout(
 				surface.options.state.widgets.find((w) => w.key === "density"),
-				action
+				"options"
 			)
-		}, action)
+		})
+		await page.getByRole("button", { name: "Drum density options", exact: true }).click()
+	}
 	// Rotate a panel, resize it by keyboard, and preserve focus after sorting.
 	await page.getByRole("button", { name: "Edit layout", exact: true }).click()
 	assert.equal(await page.locator(".cs-resize-handle").count(), 18)
@@ -810,7 +822,7 @@ try {
 	await page.getByRole("button", { name: "Move later Drum density", exact: true }).click()
 	assert.equal(
 		await page
-			.getByRole("button", { name: "Move later Drum density", exact: true })
+			.getByRole("button", { name: "Drum density options", exact: true })
 			.evaluate((el) => el === document.activeElement),
 		true
 	)

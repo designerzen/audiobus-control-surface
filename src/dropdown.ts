@@ -28,7 +28,16 @@ const paths: Record<string, string> = {
 	vr: "M3 8h18v9h-6l-3-3-3 3H3z",
 	share: "M12 15V3M7 8l5-5 5 5M5 13v8h14v-8",
 	fill: "M12 3l2.4 5.6L20 9.3l-4.3 3.8 1.3 5.9-5-3.1-5 3.1 1.3-5.9L4 9.3l5.6-.7z",
-	arrange: "M3 4h8v7H3zM13 4h8v4h-8zM13 10h8v10h-8zM3 13h8v7H3z"
+	arrange: "M3 4h8v7H3zM13 4h8v4h-8zM13 10h8v10h-8zM3 13h8v7H3z",
+	done: "M5 13l4 4L19 7",
+	more: "M6 12h.01M12 12h.01M18 12h.01",
+	move: "M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20",
+	earlier: "M15 6l-6 6 6 6",
+	later: "M9 6l6 6-6 6",
+	rotate: "M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5",
+	resize: "M8 20 20 8M13 20l7-7M18 20l2-2",
+	trigger: "M13 2 4 14h7l-1 8 9-12h-7l1-8z",
+	cancel: "M6 6l12 12M18 6 6 18"
 }
 
 /** Decorative icons never replace the visible, accessible action name. */
@@ -43,7 +52,12 @@ export function menuIcon(name: string): SVGSVGElement {
 }
 
 /** Shared popup behavior; mixed form controls retain their native semantics. */
-export function createDropdown(label: string, actionMenu = true, beforeOpen?: () => void) {
+export function createDropdown(
+	label: string,
+	actionMenu = true,
+	beforeOpen?: () => void,
+	iconName = "menu"
+) {
 	const element = document.createElement("div"),
 		trigger = document.createElement("button"),
 		panel = document.createElement("div"),
@@ -53,7 +67,7 @@ export function createDropdown(label: string, actionMenu = true, beforeOpen?: ()
 	trigger.type = "button"
 	trigger.title = label
 	trigger.setAttribute("aria-label", label)
-	trigger.append(menuIcon("menu"))
+	trigger.append(menuIcon(iconName))
 	panel.className = "he-dropdown-panel"
 	content.className = "he-dropdown-items"
 	panel.id = `dropdown-${crypto.randomUUID()}`

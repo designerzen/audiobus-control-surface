@@ -7,9 +7,9 @@ import { contactPressure } from "./pressure"
 import { sourceTheme } from "./themes"
 import { isMusicGrid, musicOptions, musicRect, musicValues } from "./music"
 import { PadLight } from "./pad"
-import { toolPages } from "./tool-pages"
 import { resizeMusicGrid } from "./music-dom"
 import { relativeRect } from "./relative-keys"
+import { isSurfaceXRSupported } from "./xr"
 import {
 	EVENT_RESIZE,
 	EVENT_ABORT,
@@ -74,7 +74,6 @@ const largeWidget = (widget: string) =>
 
 interface Entry {
 	page?: number
-	tools?: ReturnType<typeof toolPages>
 	config: SurfaceWidget
 	binding: ControlBinding
 	visual: WidgetVisual
@@ -183,8 +182,11 @@ export class ControlSurface {
 	private motion = matchMedia("(prefers-reduced-motion: reduce)")
 	private recovering = false
 	private xr?: { end(): Promise<void> }
+	private xrSupported = false
 	private enteringXR = false
 	private vrButton: HTMLButtonElement
+	private shareButton?: HTMLButtonElement
+	private syncToolbar = () => {}
 	private toolbar = document.createElement("div")
 	private sourceKey = document.createElement("ul")
 	private layoutStatus = document.createElement("p")
@@ -193,7 +195,6 @@ export class ControlSurface {
 	get isEditing(): boolean {
 		return this.editing
 	}
-	private layoutActions = document.createElement("div")
 	private fill = document.createElement("div")
 
 	constructor(private options: SurfaceOptions) {
@@ -242,6 +243,7 @@ export class ControlSurface {
 		toolbar.className = "cs-toolbar"
 		const name = document.createElement("input")
 		name.setAttribute("aria-label", "Surface name")
+		name.placeholder = "Surface name"
 		name.className = "cs-title"
 		name.maxLength = 100
 		name.value = options.state.name
@@ -275,43 +277,57 @@ export class ControlSurface {
 			},
 			{ signal: this.abort.signal }
 		)
-		const hasPerformanceSettings = () =>
-			Boolean(options.beatPosition) ||
-			(options.menuActions?.() ?? []).some((action) => !action.editOnly)
+		const add = this.button("Add", () => this.addControls(add), "add")
+		const arrange = this.button("Auto arrange", () => this.autoArrange(), "arrange")
+		const fillToolbar = options.fillControls
+			? this.button("Auto-fill", () => options.fillControls!(), "fill")
+			: undefined
+		if (fillToolbar) {
+			fillToolbar.title = "Fill with key controls"
+			fillToolbar.setAttribute("aria-label", "Fill with key controls")
+		}
+		this.visualiserCycle = this.button(
+			"Visualiser: Off",
+			() => this.cycleVisualiser(),
+			"visualiser"
+		)
+		this.vrButton = this.button("Enter VR", () => void this.enterXR(), "vr")
+		this.vrButton.hidden = true
+		if (options.share) {
+			const share = this.button(
+				"Share",
+				() => {
+					share.disabled = true
+					void options.share!()
+						.then((message) => (this.layoutStatus.textContent = message))
+						.catch((error) => (this.status.textContent = String(error)))
+						.finally(() => (share.disabled = false))
+				},
+				"share"
+			)
+			this.shareButton = share
+		}
 		const edit = this.button(
-			this.editing ? "Perform" : "Edit layout",
+			this.editing ? "Done" : "Edit layout",
 			() => {
 				this.editing = !this.editing
 				if (!this.editing) {
 					this.movingWidget = undefined
 					this.movingLabel = ""
 				}
-				this.label(
-					edit,
-					this.editing ? "Perform" : "Edit layout",
-					this.editing ? "perform" : "edit"
-				)
-				edit.setAttribute("aria-pressed", String(this.editing))
-				add.hidden = !this.editing
-				name.readOnly = !this.editing
 				this.settings?.close()
-				if (this.settings) {
-					this.settings.element.hidden = !this.editing && !hasPerformanceSettings()
-				}
+				this.syncToolbar()
 				this.rebuild()
 			},
-			this.editing ? "perform" : "edit"
+			this.editing ? "done" : "edit"
 		)
-		edit.setAttribute("aria-pressed", String(this.editing))
-		name.readOnly = !this.editing
-		const add = this.button("Add", () => this.addControls(add), "add")
-		add.hidden = !this.editing
+		edit.className = "cs-edit-toggle"
 		const theme = document.createElement("select")
 		theme.setAttribute("aria-label", "Surface theme")
 		for (const value of ["neon", "amber", "ice"] as const) {
 			const option = document.createElement("option")
 			option.value = value
-			option.textContent = value
+			option.textContent = value[0].toUpperCase() + value.slice(1)
 			theme.append(option)
 		}
 		theme.value = options.state.theme ?? "neon"
@@ -324,34 +340,42 @@ export class ControlSurface {
 			},
 			{ signal: this.abort.signal }
 		)
-		this.vrButton = this.button("Enter VR", () => void this.enterXR(), "vr")
 		const settings = createDropdown("Surface settings", false, () => {
-			themeLabel.hidden = !this.editing
 			for (const item of dynamicActions) {
 				item.remove()
 			}
-			dynamicActions = (options.menuActions?.() ?? [])
-				.filter((action) => !action.editOnly || this.editing)
-				.map((action) => {
-					const item = this.button(action.label, () => {
-						settings.close(true)
-						action.action()
-					})
-					if (action.className) {
-						item.className = action.className
-					}
-					item.prepend(menuIcon(action.icon ?? action.label))
-					menu.append(item)
-					return item
+			dynamicActions = []
+			const actions = (options.menuActions?.() ?? []).filter(
+				(action) => !action.editOnly || this.editing
+			)
+			let separated = false
+			for (const action of actions) {
+				if (action.className?.includes("device-remove") && !separated) {
+					const separator = document.createElement("hr")
+					separator.className = "he-dropdown-separator"
+					menu.append(separator)
+					dynamicActions.push(separator)
+					separated = true
+				}
+				const item = this.button(action.label, () => {
+					settings.close(true)
+					action.action()
 				})
+				if (action.className) {
+					item.className = action.className
+				}
+				item.prepend(menuIcon(action.icon ?? action.label))
+				menu.append(item)
+				dynamicActions.push(item)
+			}
 		})
 		this.settings = settings
-		settings.element.hidden = !this.editing && !hasPerformanceSettings()
 		settings.element.classList.add("cs-settings")
 		settings.panel.classList.add("cs-settings-menu")
 		const menu = settings.content
 		let dynamicActions: HTMLElement[] = []
 		const themeLabel = document.createElement("label")
+		themeLabel.className = "cs-menu-field"
 		themeLabel.append(menuIcon("theme"), "Theme", theme)
 		menu.append(themeLabel)
 		if (options.beatPosition) {
@@ -371,26 +395,45 @@ export class ControlSurface {
 			label.append(enabled, "Beat cues")
 			menu.append(label)
 		}
-		this.visualiserCycle = this.button(
-			"Visualiser: Off",
-			() => this.cycleVisualiser(),
-			"visualiser"
-		)
-		toolbar.append(edit, settings.element, add, name, this.visualiserCycle, this.vrButton)
-		if (options.share) {
-			const share = this.button(
-				"Share",
-				() => {
-					share.disabled = true
-					void options.share!()
-						.then((message) => (this.layoutStatus.textContent = message))
-						.catch((error) => (this.status.textContent = String(error)))
-						.finally(() => (share.disabled = false))
-				},
-				"share"
-			)
-			toolbar.append(share)
+		this.syncToolbar = () => {
+			this.label(edit, this.editing ? "Done" : "Edit layout", this.editing ? "done" : "edit")
+			edit.setAttribute("aria-pressed", String(this.editing))
+			edit.classList.toggle("cs-primary-action", this.editing)
+			toolbar.classList.toggle("cs-toolbar-editing", this.editing)
+			name.readOnly = !this.editing
+			name.tabIndex = this.editing ? 0 : -1
+			add.hidden = !this.editing
+			arrange.hidden = !this.editing
+			if (fillToolbar) {
+				fillToolbar.hidden = !this.editing
+			}
+			if (this.visualiserCycle) {
+				this.visualiserCycle.hidden = this.editing || !this.visualiserSources.length
+			}
+			this.vrButton.hidden = this.editing || (!this.xrSupported && !this.xr)
+			if (this.shareButton) {
+				this.shareButton.hidden = this.editing
+			}
 		}
+		toolbar.append(
+			name,
+			this.visualiserCycle,
+			this.vrButton,
+			...(this.shareButton ? [this.shareButton] : []),
+			add,
+			arrange,
+			...(fillToolbar ? [fillToolbar] : []),
+			edit,
+			settings.element
+		)
+		this.syncToolbar()
+		void isSurfaceXRSupported().then((supported) => {
+			if (this.disposed) {
+				return
+			}
+			this.xrSupported = supported
+			this.syncToolbar()
+		})
 		this.status.className = "cs-status"
 		this.status.setAttribute("role", "status")
 		;(options.toolbarHost ?? this.element).append(toolbar)
@@ -398,22 +441,16 @@ export class ControlSurface {
 		this.sourceKey.setAttribute("aria-label", "Control sources")
 		this.layoutStatus.className = "cs-sr-only"
 		this.layoutStatus.setAttribute("role", "status")
-		this.layoutActions.className = "cs-layout-actions"
 		this.moveBanner.className = "cs-move-banner"
 		this.moveBanner.hidden = true
 		this.moveBanner.setAttribute("role", "status")
-		this.layoutActions.append(this.button("Auto arrange", () => this.autoArrange(), "arrange"))
 		if (options.fillControls) {
-			this.layoutActions.append(
-				this.button("Fill with key controls", () => options.fillControls!(), "fill")
-			)
 			this.fill.className = "cs-fill"
 			this.fill.append(
 				this.button("Fill with key controls", () => options.fillControls!(), "fill")
 			)
 		}
 		this.element.append(
-			this.layoutActions,
 			this.moveBanner,
 			this.viewport,
 			this.pageNavigation,
@@ -952,85 +989,191 @@ export class ControlSurface {
 				}
 			}
 			if (this.editing) {
-				const tools = document.createElement("div")
-				tools.className = "cs-widget-tools"
-				const kind = document.createElement("select")
-				kind.setAttribute("aria-label", `${binding.descriptor.label} widget`)
-				for (const type of isPanel
+				const widgetLabel = binding.descriptor.label
+				const bar = document.createElement("div")
+				bar.className = "cs-widget-bar"
+				const isMovingSource = this.movingWidget === config
+				const drag = this.button("", () => {
+					if (this.movingWidget === config) {
+						this.cancelClickMove()
+					} else {
+						this.startClickMove(config, widgetLabel)
+					}
+				})
+				drag.className = "cs-widget-action cs-widget-move"
+				drag.append(menuIcon(isMovingSource ? "cancel" : "move"))
+				drag.title = isMovingSource
+					? `Cancel moving ${widgetLabel}`
+					: `Move ${widgetLabel} (drag or click to place)`
+				drag.setAttribute(
+					"aria-label",
+					isMovingSource ? `Cancel moving ${widgetLabel}` : `Move ${widgetLabel}`
+				)
+				drag.setAttribute("aria-pressed", String(isMovingSource))
+				drag.setAttribute(
+					"aria-description",
+					"Drag to reorder, or click to pick up and place with 2 clicks."
+				)
+
+				const widgetMenu = createDropdown(`${widgetLabel} options`, false, undefined, "more")
+				widgetMenu.element.classList.add("cs-widget-menu")
+				widgetMenu.trigger.classList.add("cs-widget-action")
+				widgetMenu.panel.classList.add("cs-widget-menu-panel")
+				this.unsubscribers.push(() => widgetMenu.destroy())
+				const menuItems = widgetMenu.content
+
+				const styleChoices = isPanel
 					? ["panel"]
 					: config.yKey
 						? ["xy"]
-						: widgetChoices(binding.descriptor)) {
-					const option = document.createElement("option")
-					option.value = type
-					option.textContent = type
-					kind.append(option)
+						: widgetChoices(binding.descriptor)
+				if (styleChoices.length > 1) {
+					const styleField = document.createElement("label")
+					styleField.className = "cs-menu-field"
+					const kind = document.createElement("select")
+					kind.setAttribute("aria-label", `${widgetLabel} widget`)
+					for (const type of styleChoices) {
+						const option = document.createElement("option")
+						option.value = type
+						option.textContent = type[0].toUpperCase() + type.slice(1).replace(/-/g, " ")
+						kind.append(option)
+					}
+					kind.value = widget
+					kind.addEventListener(EVENT_CHANGE, () => {
+						config.widget = kind.value as SurfaceWidget["widget"]
+						widgetMenu.close()
+						this.rebuild()
+						this.save()
+						this.focusLayout(config, "options")
+					})
+					styleField.append(menuIcon("control"), "Style", kind)
+					menuItems.append(styleField)
 				}
-				kind.value = widget
-				kind.addEventListener(EVENT_CHANGE, () => {
-					config.widget = kind.value as SurfaceWidget["widget"]
-					this.rebuild()
-					this.save()
-					this.entries
-						.find((item) => item.config === config)
-						?.element.querySelector<HTMLSelectElement>(".cs-widget-tools select")
-						?.focus()
-				})
+
+				const currentIndex = configurations.indexOf(config)
 				const move = (offset: number) => {
 					const i = configurations.indexOf(config),
 						j = i + offset
 					if (j < 0 || j >= configurations.length) {
 						return
 					}
+					widgetMenu.close()
 					;[configurations[i], configurations[j]] = [configurations[j], configurations[i]]
 					delete config.column
 					this.rebuild()
 					this.save()
-					this.focusLayout(config, offset < 0 ? "Move earlier" : "Move later")
-					this.layoutStatus.textContent = `${binding.descriptor.label} moved to position ${j + 1} of ${configurations.length}`
+					this.focusLayout(config, "options")
+					this.layoutStatus.textContent = `${widgetLabel} moved to position ${j + 1} of ${configurations.length}`
 				}
-				tools.append(
-					kind,
-					this.button("Move earlier", () => move(-1)),
-					this.button("Move later", () => move(1)),
-					this.button("Rotate", () => {
+				const menuAction = (
+					label: string,
+					ariaLabel: string,
+					iconName: string,
+					action: () => void,
+					className?: string
+				) => {
+					const item = this.button(label, action, iconName)
+					item.setAttribute("aria-label", ariaLabel)
+					if (className) {
+						item.className = className
+					}
+					return item
+				}
+
+				const earlierBtn = menuAction(
+					"Move earlier",
+					`Move earlier ${widgetLabel}`,
+					"earlier",
+					() => move(-1)
+				)
+				earlierBtn.disabled = currentIndex <= 0
+				const laterBtn = menuAction(
+					"Move later",
+					`Move later ${widgetLabel}`,
+					"later",
+					() => move(1)
+				)
+				laterBtn.disabled = currentIndex >= configurations.length - 1
+				const rotateBtn = menuAction(
+					config.rotation ? `Rotate (${config.rotation}°)` : "Rotate 90°",
+					`Rotate ${widgetLabel}`,
+					"rotate",
+					() => {
 						config.rotation = (((config.rotation ?? 0) + 90) %
 							360) as SurfaceWidget["rotation"]
+						widgetMenu.close(true)
 						this.layout()
 						this.save()
-						this.layoutStatus.textContent = `${binding.descriptor.label} rotated to ${config.rotation} degrees`
-					}),
-					...(this.options.learnTrigger && TRIGGER_WIDGETS.includes(widget)
-						? [this.button("Trigger", () => this.triggerDialog(entry))]
-						: this.options.learnTrigger && FOLLOW_WIDGETS.includes(widget)
-							? [this.button("Control", () => this.followDialog(entry))]
-							: []),
-					this.button("Remove", () => {
+						this.layoutStatus.textContent = `${widgetLabel} rotated to ${config.rotation} degrees`
+					}
+				)
+				const resizeMenuBtn = menuAction(
+					"Resize…",
+					`Resize options for ${widgetLabel}`,
+					"resize",
+					() => {
+						widgetMenu.close()
+						this.resizeDialog(entry)
+					}
+				)
+				menuItems.append(earlierBtn, laterBtn, rotateBtn, resizeMenuBtn)
+
+				if (this.options.learnTrigger && TRIGGER_WIDGETS.includes(widget)) {
+					menuItems.append(
+						menuAction(
+							"Assign trigger…",
+							`Trigger ${widgetLabel}`,
+							"trigger",
+							() => {
+								widgetMenu.close()
+								this.triggerDialog(entry)
+							}
+						)
+					)
+				} else if (this.options.learnTrigger && FOLLOW_WIDGETS.includes(widget)) {
+					menuItems.append(
+						menuAction(
+							"MIDI / Key control…",
+							`Control ${widgetLabel}`,
+							"trigger",
+							() => {
+								widgetMenu.close()
+								this.followDialog(entry)
+							}
+						)
+					)
+				}
+
+				const separator = document.createElement("hr")
+				separator.className = "he-dropdown-separator"
+				const removeBtn = menuAction(
+					"Remove",
+					`Remove ${widgetLabel}`,
+					"delete",
+					() => {
+						widgetMenu.close()
 						const index = configurations.indexOf(config)
 						configurations.splice(index, 1)
 						this.rebuild()
 						this.save()
 						const next = configurations[Math.min(index, configurations.length - 1)]
 						if (next) {
-							this.focusLayout(next, "Remove")
+							this.focusLayout(next, "options")
 						} else {
-							this.toolbar.querySelector<HTMLButtonElement>("button")?.focus()
+							this.toolbar.querySelector<HTMLButtonElement>("button:not([hidden])")?.focus()
 						}
-						this.layoutStatus.textContent = `${binding.descriptor.label} removed`
-					})
+						this.layoutStatus.textContent = `${widgetLabel} removed`
+					},
+					"device-remove"
 				)
-				for (const button of tools.querySelectorAll("button")) {
-					button.setAttribute(
-						"aria-label",
-						`${button.textContent} ${binding.descriptor.label}`
-					)
-				}
+				menuItems.append(separator, removeBtn)
+
 				const resize = this.button("Resize", () => this.resizeDialog(entry))
 				resize.classList.add("cs-resize-handle")
-				resize.title = `Drag to resize ${binding.descriptor.label}; click for dimensions`
+				resize.title = `Drag to resize ${widgetLabel}; click for dimensions`
 				resize.innerHTML =
 					'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20 20 8M13 20l7-7M18 20l2-2"/></svg>'
-				resize.setAttribute("aria-label", `Resize ${binding.descriptor.label}`)
+				resize.setAttribute("aria-label", `Resize ${widgetLabel}`)
 				resize.setAttribute(
 					"aria-description",
 					"Drag to resize. Left and right change width; up and down change height."
@@ -1052,33 +1195,13 @@ export class ControlSurface {
 					)
 					this.save()
 				})
-				const isMovingSource = this.movingWidget === config
-				const drag = this.button(isMovingSource ? "Cancel" : "Move", () => {
-					if (this.movingWidget === config) {
-						this.cancelClickMove()
-					} else {
-						this.startClickMove(config, binding.descriptor.label)
-					}
-				})
-				drag.setAttribute(
-					"aria-label",
-					isMovingSource
-						? `Cancel moving ${binding.descriptor.label}`
-						: `Move ${binding.descriptor.label}`
-				)
-				drag.setAttribute("aria-pressed", String(isMovingSource))
-				drag.setAttribute(
-					"aria-description",
-					"Click to pick up and place with 2 clicks, or drag to another position. Use Move earlier or Move later for single-step sorting."
-				)
 				this.layoutHandle(drag, entry, false)
 				this.layoutHandle(resize, entry, true)
-				tools.prepend(drag)
-				entry.tools = toolPages(tools, binding.descriptor.label)
+				bar.append(drag, widgetMenu.element)
 				const size = document.createElement("output")
 				size.className = "cs-widget-size"
 				size.setAttribute("aria-hidden", "true")
-				element.append(tools, size, resize)
+				element.append(bar, size, resize)
 				if (this.movingWidget) {
 					if (isMovingSource) {
 						element.classList.add("cs-moving-source")
@@ -1092,7 +1215,7 @@ export class ControlSurface {
 						placeBefore.className = "cs-move-slot cs-move-slot-before"
 						placeBefore.setAttribute(
 							"aria-label",
-							`Place ${this.movingLabel} before ${binding.descriptor.label}`
+							`Place ${this.movingLabel} before ${widgetLabel}`
 						)
 						const placeAfter = this.button("Place after", () =>
 							this.placeClickMove(config, true)
@@ -1100,7 +1223,7 @@ export class ControlSurface {
 						placeAfter.className = "cs-move-slot cs-move-slot-after"
 						placeAfter.setAttribute(
 							"aria-label",
-							`Place ${this.movingLabel} after ${binding.descriptor.label}`
+							`Place ${this.movingLabel} after ${widgetLabel}`
 						)
 						overlay.append(placeBefore, placeAfter)
 						element.append(overlay)
@@ -1121,7 +1244,6 @@ export class ControlSurface {
 		}
 		this.element.classList.toggle("cs-editing", this.editing)
 		this.element.classList.toggle("cs-moving", Boolean(this.movingWidget))
-		this.layoutActions.hidden = !this.editing
 		this.renderMoveBanner()
 		this.status.textContent = this.entries.length
 			? (this.options.notice ?? "")
@@ -1497,14 +1619,14 @@ export class ControlSurface {
 			return
 		}
 		this.showPage(entry.page ?? 0)
+		const targetLabel =
+			action === "options"
+				? `${entry.binding.descriptor.label} options`
+				: `${action} ${entry.binding.descriptor.label}`
 		const button = Array.from(entry.element.querySelectorAll<HTMLButtonElement>("button")).find(
-			(button) =>
-				button.getAttribute("aria-label") === `${action} ${entry.binding.descriptor.label}`
+			(button) => button.getAttribute("aria-label") === targetLabel
 		)
-		if (button) {
-			entry.tools?.reveal(button)
-			button.focus({ preventScroll: true })
-		}
+		button?.focus({ preventScroll: true })
 	}
 	private resizeWidget(entry: Entry, span: number, height: number): void {
 		if (!this.editing || this.disposed) {
@@ -1968,7 +2090,6 @@ export class ControlSurface {
 			r.compact = r.height * scale < 100
 			entry.element.classList.toggle("cs-compact", r.compact)
 			entry.element.title = r.compact ? entry.binding.descriptor.label : ""
-			entry.tools?.resize(r.width - 6, r.height - 4 - 55 / scale, scale)
 			r.choices?.resize(r.width - 16, r.height - 40, scale)
 			const grid = entry.element.querySelector<HTMLElement>(".cs-note-grid")
 			if (grid) {
@@ -2663,7 +2784,7 @@ export class ControlSurface {
 		if (!this.visualiserCycle) {
 			return
 		}
-		this.visualiserCycle.hidden = !this.visualiserSources.length
+		this.visualiserCycle.hidden = this.editing || !this.visualiserSources.length
 		const current = this.options.state.background,
 			kind = current?.kind ?? "off"
 		const label = kind[0].toUpperCase() + kind.slice(1)
@@ -2990,7 +3111,8 @@ export class ControlSurface {
 				this,
 				() => {
 					this.xr = undefined
-					this.vrButton.textContent = "Enter VR"
+					this.label(this.vrButton, "Enter VR", "vr")
+					this.syncToolbar()
 					this.releasePointers()
 				},
 				(error) => {
@@ -3002,7 +3124,8 @@ export class ControlSurface {
 				this.xr = undefined
 				return
 			}
-			this.vrButton.textContent = "Exit VR"
+			this.label(this.vrButton, "Exit VR", "vr")
+			this.syncToolbar()
 		} catch (error) {
 			this.status.textContent = String(error)
 		} finally {

@@ -75,6 +75,34 @@ export function intersectPanel(
 	return { x, y }
 }
 
+/** True only when this browser exposes WebXR with WebGPU and supports immersive-vr sessions. */
+export async function isSurfaceXRSupported(): Promise<boolean> {
+	if (typeof navigator === "undefined") {
+		return false
+	}
+	const xr = (
+		navigator as unknown as {
+			xr?: {
+				isSessionSupported?(mode: string): Promise<boolean>
+				requestSession?(mode: string, options: object): Promise<XRSession>
+			}
+		}
+	).xr
+	const Binding = (
+		globalThis as unknown as {
+			XRGPUBinding?: new (session: XRSession, device: GPUDevice) => XRBinding
+		}
+	).XRGPUBinding
+	if (!xr || typeof Binding !== "function" || typeof xr.isSessionSupported !== "function") {
+		return false
+	}
+	try {
+		return Boolean(await xr.isSessionSupported("immersive-vr"))
+	} catch {
+		return false
+	}
+}
+
 /** Floating panel with stereo rendering, controller rays, and hand-select input. */
 export async function startSurfaceXR(
 	renderer: GpuSurfaceRenderer,
