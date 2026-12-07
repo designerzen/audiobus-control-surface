@@ -465,6 +465,24 @@
 	background: var(--col-accent, #2effb3);
 	border-color: transparent;
 }
+.cs-label-gadget {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0 12px;
+	overflow: hidden;
+	color: var(--cs-source, #d6fff2);
+	font-weight: 700;
+	font-size: var(--text-lg, 1.25rem);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	border-bottom: 2px solid color-mix(in srgb, var(--cs-source, #d6fff2) 45%, transparent);
+}
 .cs-widget-lock {
 	display: inline-flex;
 	align-items: center;

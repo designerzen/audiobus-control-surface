@@ -38,6 +38,7 @@ export function controlImportance(d: ControlDescriptor, index = 0): number {
 			number: 0.35,
 			visualiser: 0.3,
 			panel: 0.3,
+			label: 0,
 			text: 0.05,
 			color: 0.05
 		}[d.widget] ?? 0.3

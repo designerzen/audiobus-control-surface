@@ -6,6 +6,12 @@ import { resolve, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import assert from "node:assert/strict"
 
+/** Pick an option from an accessible-gadgets select by its visible caption. */
+async function chooseGadget(scope, caption, option) {
+	await scope.locator("ag-select").filter({ hasText: caption }).locator(".select-trigger").click()
+	await scope.page().getByRole("option", { name: option, exact: true }).click()
+}
+
 const root = fileURLToPath(new URL("../", import.meta.url))
 const output = await mkdtemp(join(tmpdir(), "harmoneasy-control-surface-"))
 await build({
@@ -856,8 +862,7 @@ try {
 	await resizeHandle.press("Enter")
 	const sizeDialog = page.getByRole("dialog", { name: "Drum density size", exact: true })
 	await sizeDialog.getByRole("slider", { name: "Height in pixels", exact: true }).fill("228")
-	await sizeDialog.getByRole("button", { name: "Increase height", exact: true }).click()
-	await sizeDialog.getByRole("button", { name: "Decrease height", exact: true }).click()
+	await sizeDialog.getByRole("radio", { name: "Width in columns 2", exact: true }).check()
 	await sizeDialog.getByRole("button", { name: "Apply size", exact: true }).click()
 	assert.equal(await resizeHandle.evaluate((el) => el === document.activeElement), true)
 	await revealAction("Drag")
@@ -1310,19 +1315,13 @@ try {
 	for (const kind of ["notes", "waveform", "spectrum", "level"]) {
 		await openVisualisers()
 		const dialog = page.getByRole("dialog", { name: "Data visualisers", exact: true })
-		await dialog
-			.getByRole("combobox", { name: "Visualiser type", exact: true })
-			.selectOption(kind)
+		await chooseGadget(dialog, "Visualiser type", kind[0].toUpperCase() + kind.slice(1))
 		await dialog.getByRole("button", { name: "Add visualiser", exact: true }).click()
 	}
 	await openVisualisers()
 	const visualiserDialog = page.getByRole("dialog", { name: "Data visualisers", exact: true })
-	await visualiserDialog
-		.getByRole("combobox", { name: "Placement", exact: true })
-		.selectOption("background")
-	await visualiserDialog
-		.getByRole("combobox", { name: "Visualiser type", exact: true })
-		.selectOption("spectrum")
+	await visualiserDialog.getByRole("radio", { name: "Placement Background", exact: true }).check()
+	await chooseGadget(visualiserDialog, "Visualiser type", "Spectrum")
 	await visualiserDialog.getByRole("button", { name: "Add visualiser", exact: true }).click()
 	await page.waitForTimeout(100)
 	await page.evaluate(() => {
@@ -1376,7 +1375,7 @@ try {
 		}
 	})
 	await openVisualisers()
-	await visualiserDialog.getByRole("checkbox", { name: "Pause visualisers", exact: true }).check()
+	await visualiserDialog.getByRole("switch", { name: "Pause visualisers", exact: true }).click()
 	const pausedReads = await page.evaluate(() => window.visualiserSmoke.getReads())
 	await page.waitForTimeout(120)
 	assert.equal(await page.evaluate(() => window.visualiserSmoke.getReads()), pausedReads)

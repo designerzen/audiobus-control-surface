@@ -800,24 +800,39 @@ export class ControlSurface {
 		const sources = new Set<string>()
 		for (const config of configurations) {
 			const isPanel = config.widget === "panel",
+				isLabel = config.widget === "label",
 				panel = isPanel ? this.options.panels?.find((p) => p.key === config.key) : undefined
-			let binding = isPanel
-				? panel && {
-						key: panel.key,
-						sourceId: panel.sourceId,
-						sourceLabel: panel.label,
+			let binding = isLabel
+				? {
+						key: config.key,
+						sourceId: "label",
+						sourceLabel: "Label",
 						descriptor: {
-							id: panel.key,
-							label: panel.label,
-							widget: "panel" as const,
+							id: config.key,
+							label: "Label",
+							widget: "label" as const,
 							readOnly: true
 						},
 						read: () => undefined,
 						write: () => {}
 					}
-				: config.visualiser
-					? this.visualiserBinding(config.visualiser, config.key)
-					: bindings.get(config.key)
+				: isPanel
+					? panel && {
+							key: panel.key,
+							sourceId: panel.sourceId,
+							sourceLabel: panel.label,
+							descriptor: {
+								id: panel.key,
+								label: panel.label,
+								widget: "panel" as const,
+								readOnly: true
+							},
+							read: () => undefined,
+							write: () => {}
+						}
+					: config.visualiser
+						? this.visualiserBinding(config.visualiser, config.key)
+						: bindings.get(config.key)
 			if (config.yKey && binding && bindings.has(config.yKey)) {
 				const x = binding,
 					y = bindings.get(config.yKey)!
@@ -874,13 +889,15 @@ export class ControlSurface {
 				write: () => {}
 			}
 			binding = { ...binding, descriptor: directDescriptor(binding.descriptor) }
-			const widget = isPanel
-				? "panel"
-				: config.yKey
-					? "xy"
-					: config.widget && widgetChoices(binding.descriptor).includes(config.widget)
-						? config.widget
-						: choiceWidget(binding.descriptor)
+			const widget = isLabel
+				? "label"
+				: isPanel
+					? "panel"
+					: config.yKey
+						? "xy"
+						: config.widget && widgetChoices(binding.descriptor).includes(config.widget)
+							? config.widget
+							: choiceWidget(binding.descriptor)
 			const controlLabel = binding.descriptor.label
 			if (!isPanel && !unavailable) {
 				binding = {
@@ -892,7 +909,7 @@ export class ControlSurface {
 			element.className = "cs-widget"
 			element.classList.toggle("cs-locked", !!config.locked)
 			const sourceId = binding.sourceId ?? binding.sourceLabel
-			if (!sources.has(sourceId)) {
+			if (!isLabel && !sources.has(sourceId)) {
 				sources.add(sourceId)
 				const item = document.createElement("li")
 				item.style.setProperty("--cs-source", sourceTheme(sourceId).cssAccent)
@@ -994,7 +1011,7 @@ export class ControlSurface {
 				busy: false,
 				actions: [],
 				// Panels own their state; there is no value to read.
-				missing: unavailable || isPanel,
+				missing: unavailable || isPanel || isLabel,
 				reading: false,
 				dirty: true,
 				semanticDirty: true
@@ -1002,7 +1019,12 @@ export class ControlSurface {
 			if (widget === "pad") {
 				entry.visual.pad = new PadLight()
 			}
-			if (isPanel) {
+			if (isLabel) {
+				const text = document.createElement("p")
+				text.className = "cs-label-gadget"
+				text.textContent = binding.descriptor.label
+				element.append(text)
+			} else if (isPanel) {
 				const host = document.createElement("div")
 				host.className = "cs-panel"
 				host.inert = this.editing
@@ -1160,7 +1182,30 @@ export class ControlSurface {
 						this.propertiesDialog(entry, controlLabel, styleChoices)
 					}
 				)
-				menuItems.append(propertiesBtn)
+				const duplicateBtn = menuAction(
+					"Duplicate",
+					`Duplicate ${widgetLabel}`,
+					"clone",
+					() => {
+						widgetMenu.close()
+						// The copy shares the control; hardware triggers stay with the original.
+						const copy: SurfaceWidget = structuredClone(config)
+						delete copy.column
+						delete copy.locked
+						delete copy.trigger
+						delete copy.yTrigger
+						if (copy.visualiser) {
+							copy.key = `visualiser:${crypto.randomUUID()}`
+						}
+						configurations.splice(configurations.indexOf(config) + 1, 0, copy)
+						this.rebuild()
+						this.save()
+						this.focusLayout(copy, "options")
+						this.layoutStatus.textContent = `${widgetLabel} duplicated`
+					}
+				)
+				duplicateBtn.disabled = isPanel || configurations.length >= 2048
+				menuItems.append(propertiesBtn, duplicateBtn)
 
 				const earlierBtn = menuAction(
 					"Move earlier",
@@ -1410,7 +1455,10 @@ export class ControlSurface {
 		// Direct one-click choices: radio groups for counts, a slider with − / + for height.
 		const width = gadgetRadio(
 			"Width in columns",
-			Array.from({ length: columns }, (_, i) => ({ name: String(i + 1), value: String(i + 1) })),
+			Array.from({ length: columns }, (_, i) => ({
+				name: String(i + 1),
+				value: String(i + 1)
+			})),
 			String(entry.config.span ?? (largeWidget(entry.visual.widget) ? 2 : 1))
 		)
 		const minimum = Math.ceil(minimumWidgetHeight(entry.visual.widget))
@@ -2807,6 +2855,28 @@ export class ControlSurface {
 		this.save()
 		this.layoutStatus.textContent = `${panel.label} panel added`
 	}
+	/** A free-text label; its Properties set the text, colour and lock. */
+	private addLabel(): void {
+		if (this.options.state.widgets.length >= 2048) {
+			return
+		}
+		const config: SurfaceWidget = {
+			key: `label:${crypto.randomUUID()}`,
+			widget: "label",
+			label: "Label",
+			span: 2,
+			height: 56
+		}
+		this.options.state.widgets.push(config)
+		this.rebuild()
+		this.save()
+		const entry = this.entries.find((item) => item.config === config)
+		this.showPage(entry?.page ?? 0)
+		if (entry) {
+			this.propertiesDialog(entry, "Label", ["label"])
+		}
+		this.layoutStatus.textContent = "Label added"
+	}
 	private addXY(): void {
 		const previousFocus =
 			document.activeElement instanceof HTMLElement &&
@@ -2931,7 +3001,12 @@ export class ControlSurface {
 	private visibleVisuals(): WidgetVisual[] {
 		// Panels are DOM; a face drawn under them would only show through.
 		const visuals = this.entries
-			.filter((entry) => entry.page === this.currentPage && entry.visual.widget !== "panel")
+			.filter(
+				(entry) =>
+					entry.page === this.currentPage &&
+					entry.visual.widget !== "panel" &&
+					entry.visual.widget !== "label"
+			)
 			.map((entry) => entry.visual)
 		return this.background ? [this.background, ...visuals] : visuals
 	}
@@ -3021,6 +3096,7 @@ export class ControlSurface {
 					action: () => this.addPanel(panel)
 				})),
 			{ label: "Add XY pad", icon: "xy", action: () => this.addXY() },
+			{ label: "Add label", icon: "properties", action: () => this.addLabel() },
 			{ label: "Add visualiser…", icon: "visualiser", action: () => this.addVisualiser() }
 		]) {
 			const choice = this.button(item.label, () => {
@@ -3086,7 +3162,11 @@ export class ControlSurface {
 			this.visualiserSources[0]?.id ?? "",
 			(id) => {
 				// Each source offers its own kinds, so replace the type picker with a fresh one.
-				const next = gadgetSelect("Visualiser type", kindsOf(id), kindsOf(id)[0]?.value ?? "")
+				const next = gadgetSelect(
+					"Visualiser type",
+					kindsOf(id),
+					kindsOf(id)[0]?.value ?? ""
+				)
 				kind.host.replaceWith(next.host)
 				kind = next
 			}

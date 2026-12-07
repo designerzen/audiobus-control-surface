@@ -23,6 +23,8 @@ export type WidgetType =
 	| "visualiser"
 	/** A component's own DOM GUI hosted on the surface; WebGPU draws nothing for it. */
 	| "panel"
+	/** Free text, like a TouchOSC label: a heading or note that controls nothing. */
+	| "label"
 export type VisualiserKind = "notes" | "waveform" | "spectrum" | "level" | "history"
 export interface SurfaceVisualiser {
 	sourceId: string

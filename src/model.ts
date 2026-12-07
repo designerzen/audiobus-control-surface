@@ -72,7 +72,8 @@ export const WIDGET_TYPES: WidgetType[] = [
 	"relative-keys",
 	"strum",
 	"visualiser",
-	"panel"
+	"panel",
+	"label"
 ]
 export const clamp = (v: number, min = 0, max = 1) => Math.max(min, Math.min(max, v))
 export const sameValue = (a: unknown, b: unknown) =>
