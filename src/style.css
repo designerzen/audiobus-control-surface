@@ -465,6 +465,70 @@
 	background: var(--col-accent, #2effb3);
 	border-color: transparent;
 }
+.cs-widget-lock {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--cs-target, 44px);
+	height: var(--cs-target, 44px);
+	border-radius: var(--radius-sm, 8px);
+	color: var(--cs-source, #d6fff2);
+	background: color-mix(in srgb, var(--col-surface, #0b1422) 86%, transparent);
+}
+.cs-widget-lock svg {
+	width: 18px;
+	height: 18px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.8;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.cs-editing .cs-widget.cs-locked {
+	outline: 1px dashed color-mix(in srgb, var(--cs-source, #d6fff2) 55%, transparent);
+	outline-offset: -1px;
+}
+.cs-properties-dialog {
+	min-width: min(360px, 95vw);
+}
+.cs-properties {
+	display: grid;
+	gap: var(--cs-gap, 11px);
+	margin-block-end: var(--cs-gap, 11px);
+}
+.cs-properties .cs-gadget-choice {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--cs-gap, 11px);
+	min-height: var(--cs-target, 44px);
+}
+.cs-properties-dialog > .cs-primary-action {
+	width: 100%;
+	min-height: var(--cs-target, 44px);
+	font: inherit;
+	font-weight: 700;
+	color: var(--col-on-accent, #04140f);
+	background: var(--col-accent, #2effb3);
+	border: 0;
+	border-radius: var(--radius-sm, 8px);
+	cursor: pointer;
+}
+@supports (color: color-contrast(white vs black, white)) {
+	.cs-properties-dialog > .cs-primary-action {
+		color: color-contrast(var(--col-accent, #2effb3) vs #04140f, white, black to AA);
+	}
+}
+.cs-swatch {
+	display: inline-block;
+	width: 1em;
+	height: 1em;
+	margin-inline-end: 0.5em;
+	vertical-align: -0.15em;
+	border-radius: 50%;
+	background: var(--cs-swatch);
+	box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
+}
 .cs-layout-handle {
 	touch-action: none;
 	cursor: grab;

@@ -19,7 +19,6 @@ import {
 	EVENT_CHANGE,
 	EVENT_CLICK,
 	EVENT_CLOSE,
-	EVENT_INPUT,
 	EVENT_DRAG_START,
 	EVENT_DRAG_OVER,
 	EVENT_DROP,
@@ -46,8 +45,12 @@ import {
 	ergonomicOrder,
 	TRIGGER_WIDGETS,
 	FOLLOW_WIDGETS,
-	triggerLabel
+	triggerLabel,
+	colorChannels,
+	gadgetDescriptor
 } from "./model"
+import { propertiesDialog } from "./properties"
+import { gadgetRadio, gadgetSelect, gadgetSlider, gadgetSwitch } from "./gadgets"
 import { widgetPoint } from "./model"
 import { playingLayout, minimumWidgetHeight } from "./layout"
 import { GpuSurfaceRenderer, type WidgetVisual } from "./renderer"
@@ -61,7 +64,8 @@ import type {
 	VisualiserSource,
 	SurfaceVisualiser,
 	SurfaceMenuAction,
-	SurfacePanel
+	SurfacePanel,
+	WidgetType
 } from "./types"
 
 const largeWidget = (widget: string) =>
@@ -98,6 +102,8 @@ interface Gesture {
 	pressure: number
 	angle?: number
 	position: number
+	/** Relative response: distance from the touch to the value on each axis. */
+	offset?: number[]
 }
 export interface SurfaceOptions {
 	visualiserSources?: VisualiserSource[]
@@ -192,6 +198,12 @@ export class ControlSurface {
 	private layoutStatus = document.createElement("p")
 	private moveBanner = document.createElement("div")
 	private settings?: ReturnType<typeof createDropdown>
+	/** Layout snapshots for undo and redo while editing. */
+	private undoStack: string[] = []
+	private redoStack: string[] = []
+	private snapshot = ""
+	private undoButton!: HTMLButtonElement
+	private redoButton!: HTMLButtonElement
 	get isEditing(): boolean {
 		return this.editing
 	}
@@ -279,6 +291,10 @@ export class ControlSurface {
 		)
 		const add = this.button("Add", () => this.addControls(add), "add")
 		const arrange = this.button("Auto arrange", () => this.autoArrange(), "arrange")
+		this.undoButton = this.button("Undo", () => this.undo(), "undo")
+		this.redoButton = this.button("Redo", () => this.redo(), "redo")
+		this.undoButton.setAttribute("aria-keyshortcuts", "Control+Z Meta+Z")
+		this.redoButton.setAttribute("aria-keyshortcuts", "Control+Shift+Z Meta+Shift+Z Control+Y")
 		const fillToolbar = options.fillControls
 			? this.button("Auto-fill", () => options.fillControls!(), "fill")
 			: undefined
@@ -322,24 +338,20 @@ export class ControlSurface {
 			this.editing ? "done" : "edit"
 		)
 		edit.className = "cs-edit-toggle"
-		const theme = document.createElement("select")
-		theme.setAttribute("aria-label", "Surface theme")
-		for (const value of ["neon", "amber", "ice"] as const) {
-			const option = document.createElement("option")
-			option.value = value
-			option.textContent = value[0].toUpperCase() + value.slice(1)
-			theme.append(option)
-		}
-		theme.value = options.state.theme ?? "neon"
-		theme.addEventListener(
-			EVENT_CHANGE,
-			() => {
-				options.state.theme = theme.value as SurfaceState["theme"]
+		const theme = gadgetSelect(
+			"Theme",
+			(["neon", "amber", "ice"] as const).map((value) => ({
+				name: value[0].toUpperCase() + value.slice(1),
+				value
+			})),
+			options.state.theme ?? "neon",
+			(value) => {
+				options.state.theme = value as SurfaceState["theme"]
 				this.renderer?.setTheme(options.state.theme!)
 				this.save()
-			},
-			{ signal: this.abort.signal }
+			}
 		)
+		theme.host.classList.add("cs-menu-gadget", "cs-theme-setting")
 		const settings = createDropdown("Surface settings", false, () => {
 			for (const item of dynamicActions) {
 				item.remove()
@@ -374,26 +386,14 @@ export class ControlSurface {
 		settings.panel.classList.add("cs-settings-menu")
 		const menu = settings.content
 		let dynamicActions: HTMLElement[] = []
-		const themeLabel = document.createElement("label")
-		themeLabel.className = "cs-menu-field"
-		themeLabel.append(menuIcon("theme"), "Theme", theme)
-		menu.append(themeLabel)
+		menu.append(theme.host)
 		if (options.beatPosition) {
-			const label = document.createElement("label"),
-				enabled = document.createElement("input")
-			label.className = "cs-beat-toggle"
-			enabled.type = "checkbox"
-			enabled.checked = options.state.beatCues !== false
-			enabled.addEventListener(
-				EVENT_CHANGE,
-				() => {
-					options.state.beatCues = enabled.checked
-					this.save()
-				},
-				{ signal: this.abort.signal }
-			)
-			label.append(enabled, "Beat cues")
-			menu.append(label)
+			const beat = gadgetSwitch("Beat cues", options.state.beatCues !== false, (checked) => {
+				options.state.beatCues = checked
+				this.save()
+			})
+			beat.host.classList.add("cs-menu-gadget", "cs-beat-toggle")
+			menu.append(beat.host)
 		}
 		this.syncToolbar = () => {
 			this.label(edit, this.editing ? "Done" : "Edit layout", this.editing ? "done" : "edit")
@@ -404,6 +404,10 @@ export class ControlSurface {
 			name.tabIndex = this.editing ? 0 : -1
 			add.hidden = !this.editing
 			arrange.hidden = !this.editing
+			this.undoButton.hidden = !this.editing
+			this.redoButton.hidden = !this.editing
+			this.undoButton.disabled = !this.undoStack.length
+			this.redoButton.disabled = !this.redoStack.length
 			if (fillToolbar) {
 				fillToolbar.hidden = !this.editing
 			}
@@ -423,6 +427,8 @@ export class ControlSurface {
 			add,
 			arrange,
 			...(fillToolbar ? [fillToolbar] : []),
+			this.undoButton,
+			this.redoButton,
 			edit,
 			settings.element
 		)
@@ -525,6 +531,7 @@ export class ControlSurface {
 			},
 			{ signal: this.abort.signal }
 		)
+		this.snapshot = this.layoutSnapshot()
 		this.rebuild()
 		void this.initialize()
 		this.poll = window.setInterval(() => void this.refresh(), 160)
@@ -611,6 +618,23 @@ export class ControlSurface {
 			event.stopPropagation()
 			return
 		}
+		if (
+			this.editing &&
+			(event.ctrlKey || event.metaKey) &&
+			!event.altKey &&
+			!(event.target as HTMLElement).closest("input,textarea,[contenteditable]")
+		) {
+			const key = event.key.toLowerCase()
+			if (
+				(key === "z" && event.shiftKey) || key === "y"
+					? this.redo()
+					: key === "z" && this.undo()
+			) {
+				event.preventDefault()
+				event.stopPropagation()
+				return
+			}
+		}
 		if (event.key === "Escape") {
 			event.preventDefault()
 			event.stopPropagation()
@@ -676,7 +700,53 @@ export class ControlSurface {
 				controlIds: c.controlIds.filter((id) => used.has(bindingKey(c.componentId, id)))
 			}))
 			.filter((c) => c.controlIds.length)
+		const next = this.layoutSnapshot()
+		if (next !== this.snapshot) {
+			if (this.editing) {
+				this.undoStack.push(this.snapshot)
+				this.undoStack.splice(0, this.undoStack.length - 100)
+				this.redoStack = []
+			}
+			this.snapshot = next
+			this.syncToolbar()
+		}
 		this.options.change(structuredClone(this.options.state))
+	}
+	private layoutSnapshot(): string {
+		const { widgets, connections } = this.options.state
+		return JSON.stringify({ widgets, connections })
+	}
+	private restoreLayout(snapshot: string, summary: string): void {
+		const { widgets, connections } = JSON.parse(snapshot) as Pick<
+			SurfaceState,
+			"widgets" | "connections"
+		>
+		this.options.state.widgets = widgets
+		this.options.state.connections = connections
+		this.snapshot = snapshot
+		this.rebuild()
+		this.save()
+		this.syncToolbar()
+		this.layoutStatus.textContent = summary
+	}
+	/** Step back through layout edits, as an editor's undo would. */
+	undo(): boolean {
+		if (!this.editing || !this.undoStack.length) {
+			return false
+		}
+		const previous = this.undoStack.pop()!
+		this.redoStack.push(this.snapshot)
+		this.restoreLayout(previous, "Undone")
+		return true
+	}
+	redo(): boolean {
+		if (!this.editing || !this.redoStack.length) {
+			return false
+		}
+		const next = this.redoStack.pop()!
+		this.undoStack.push(this.snapshot)
+		this.restoreLayout(next, "Redone")
+		return true
 	}
 	private async initialize(): Promise<void> {
 		try {
@@ -811,8 +881,16 @@ export class ControlSurface {
 					: config.widget && widgetChoices(binding.descriptor).includes(config.widget)
 						? config.widget
 						: choiceWidget(binding.descriptor)
+			const controlLabel = binding.descriptor.label
+			if (!isPanel && !unavailable) {
+				binding = {
+					...binding,
+					descriptor: gadgetDescriptor(binding.descriptor, config, widget)
+				}
+			}
 			const element = document.createElement("div")
 			element.className = "cs-widget"
+			element.classList.toggle("cs-locked", !!config.locked)
 			const sourceId = binding.sourceId ?? binding.sourceLabel
 			if (!sources.has(sourceId)) {
 				sources.add(sourceId)
@@ -822,11 +900,14 @@ export class ControlSurface {
 				this.sourceKey.append(item)
 			}
 			element.dataset.sourceId = sourceId
-			element.style.setProperty("--cs-source", sourceTheme(sourceId).cssAccent)
+			element.style.setProperty(
+				"--cs-source",
+				config.color ?? sourceTheme(sourceId).cssAccent
+			)
 			element.title = `${binding.sourceLabel}: ${binding.descriptor.label}`
 			element.setAttribute("role", "group")
 			element.setAttribute("aria-label", element.title)
-			element.draggable = this.editing
+			element.draggable = this.editing && !config.locked
 			element.addEventListener(EVENT_DRAG_START, (event) => {
 				;(event as DragEvent).dataTransfer?.setData(
 					"application/x-harmoneasy-widget",
@@ -893,9 +974,16 @@ export class ControlSurface {
 							? dialOptions({
 									...binding.descriptor.dial,
 									...config.dial,
-									...(widget === "rotation" ? { mode: "rotation" as const } : {})
+									...(widget === "rotation" ? { mode: "rotation" as const } : {}),
+									// Snapping shows its positions as ticks unless the dial sets its own.
+									...(config.steps &&
+									widget === "dial" &&
+									!(config.dial?.ticks ?? binding.descriptor.dial?.ticks)
+										? { ticks: config.steps }
+										: {})
 								})
 							: undefined,
+					color: config.color ? colorChannels(config.color) : undefined,
 					sourceLabel: binding.sourceLabel,
 					sourceId,
 					value: binding.descriptor.defaultValue,
@@ -1015,40 +1103,23 @@ export class ControlSurface {
 					"Drag to reorder, or click to pick up and place with 2 clicks."
 				)
 
-				const widgetMenu = createDropdown(`${widgetLabel} options`, false, undefined, "more")
+				const widgetMenu = createDropdown(
+					`${widgetLabel} options`,
+					false,
+					undefined,
+					"more"
+				)
 				widgetMenu.element.classList.add("cs-widget-menu")
 				widgetMenu.trigger.classList.add("cs-widget-action")
 				widgetMenu.panel.classList.add("cs-widget-menu-panel")
 				this.unsubscribers.push(() => widgetMenu.destroy())
 				const menuItems = widgetMenu.content
 
-				const styleChoices = isPanel
+				const styleChoices: WidgetType[] = isPanel
 					? ["panel"]
 					: config.yKey
 						? ["xy"]
 						: widgetChoices(binding.descriptor)
-				if (styleChoices.length > 1) {
-					const styleField = document.createElement("label")
-					styleField.className = "cs-menu-field"
-					const kind = document.createElement("select")
-					kind.setAttribute("aria-label", `${widgetLabel} widget`)
-					for (const type of styleChoices) {
-						const option = document.createElement("option")
-						option.value = type
-						option.textContent = type[0].toUpperCase() + type.slice(1).replace(/-/g, " ")
-						kind.append(option)
-					}
-					kind.value = widget
-					kind.addEventListener(EVENT_CHANGE, () => {
-						config.widget = kind.value as SurfaceWidget["widget"]
-						widgetMenu.close()
-						this.rebuild()
-						this.save()
-						this.focusLayout(config, "options")
-					})
-					styleField.append(menuIcon("control"), "Style", kind)
-					menuItems.append(styleField)
-				}
 
 				const currentIndex = configurations.indexOf(config)
 				const move = (offset: number) => {
@@ -1079,6 +1150,17 @@ export class ControlSurface {
 					}
 					return item
 				}
+
+				const propertiesBtn = menuAction(
+					"Properties…",
+					`Properties of ${widgetLabel}`,
+					"properties",
+					() => {
+						widgetMenu.close()
+						this.propertiesDialog(entry, controlLabel, styleChoices)
+					}
+				)
+				menuItems.append(propertiesBtn)
 
 				const earlierBtn = menuAction(
 					"Move earlier",
@@ -1117,18 +1199,18 @@ export class ControlSurface {
 					}
 				)
 				menuItems.append(earlierBtn, laterBtn, rotateBtn, resizeMenuBtn)
+				if (config.locked) {
+					for (const item of [earlierBtn, laterBtn, rotateBtn, resizeMenuBtn]) {
+						item.disabled = true
+					}
+				}
 
 				if (this.options.learnTrigger && TRIGGER_WIDGETS.includes(widget)) {
 					menuItems.append(
-						menuAction(
-							"Assign trigger…",
-							`Trigger ${widgetLabel}`,
-							"trigger",
-							() => {
-								widgetMenu.close()
-								this.triggerDialog(entry)
-							}
-						)
+						menuAction("Assign trigger…", `Trigger ${widgetLabel}`, "trigger", () => {
+							widgetMenu.close()
+							this.triggerDialog(entry)
+						})
 					)
 				} else if (this.options.learnTrigger && FOLLOW_WIDGETS.includes(widget)) {
 					menuItems.append(
@@ -1160,12 +1242,15 @@ export class ControlSurface {
 						if (next) {
 							this.focusLayout(next, "options")
 						} else {
-							this.toolbar.querySelector<HTMLButtonElement>("button:not([hidden])")?.focus()
+							this.toolbar
+								.querySelector<HTMLButtonElement>("button:not([hidden])")
+								?.focus()
 						}
 						this.layoutStatus.textContent = `${widgetLabel} removed`
 					},
 					"device-remove"
 				)
+				removeBtn.disabled = !!config.locked
 				menuItems.append(separator, removeBtn)
 
 				const resize = this.button("Resize", () => this.resizeDialog(entry))
@@ -1195,13 +1280,25 @@ export class ControlSurface {
 					)
 					this.save()
 				})
-				this.layoutHandle(drag, entry, false)
-				this.layoutHandle(resize, entry, true)
-				bar.append(drag, widgetMenu.element)
 				const size = document.createElement("output")
 				size.className = "cs-widget-size"
 				size.setAttribute("aria-hidden", "true")
-				element.append(bar, size, resize)
+				if (config.locked) {
+					// Locked gadgets keep their place; unlock them from Properties.
+					const lock = document.createElement("span")
+					lock.className = "cs-widget-lock"
+					lock.title = `${widgetLabel} is locked`
+					lock.setAttribute("role", "img")
+					lock.setAttribute("aria-label", lock.title)
+					lock.append(menuIcon("lock"))
+					bar.append(lock, widgetMenu.element)
+					element.append(bar, size)
+				} else {
+					this.layoutHandle(drag, entry, false)
+					this.layoutHandle(resize, entry, true)
+					bar.append(drag, widgetMenu.element)
+					element.append(bar, size, resize)
+				}
 				if (this.movingWidget) {
 					if (isMovingSource) {
 						element.classList.add("cs-moving-source")
@@ -1254,6 +1351,47 @@ export class ControlSurface {
 		this.layout()
 		void this.refresh()
 	}
+	/** TouchOSC-style inspector for the gadget's name, colour and behaviour. */
+	private propertiesDialog(entry: Entry, controlLabel: string, styles: WidgetType[]): void {
+		if (!this.editing || this.disposed) {
+			return
+		}
+		const config = entry.config
+		let restyled = false
+		const dialog = propertiesDialog({
+			config,
+			widget: entry.visual.widget,
+			styles,
+			restyle: (widget) => {
+				config.widget = widget
+				this.rebuild()
+				this.save()
+				this.layoutStatus.textContent = `${entry.binding.descriptor.label} is now a ${widget}`
+				// Behaviour options depend on the style, so reopen the inspector for it.
+				restyled = true
+				dialog.close()
+			},
+			controlLabel,
+			componentColor: sourceTheme(entry.visual.sourceId ?? entry.visual.sourceLabel)
+				.cssAccent,
+			signal: this.abort.signal,
+			change: (summary) => {
+				this.rebuild()
+				this.save()
+				this.layoutStatus.textContent = summary
+			},
+			closed: () => {
+				const next = this.entries.find((item) => item.config === config)
+				if (restyled && next && this.editing) {
+					this.propertiesDialog(next, controlLabel, styles)
+				} else {
+					this.focusLayout(config, "options")
+				}
+			}
+		})
+		document.body.append(dialog)
+		dialog.showModal()
+	}
 	private resizeDialog(entry: Entry): void {
 		if (!this.editing || this.disposed) {
 			return
@@ -1269,80 +1407,41 @@ export class ControlSurface {
 			this.stage.clientWidth || 640,
 			this.stage.getBoundingClientRect().width || 640
 		).columns
-		// Direct one-click choices: radio groups for counts, a click-to-position slider for height.
-		const choices = (
-			legend: string,
-			name: string,
-			options: [string, string][],
-			current: string
-		) => {
-			const group = document.createElement("fieldset")
-			const title = document.createElement("legend")
-			title.textContent = legend
-			group.className = "cs-size-choices"
-			group.append(title)
-			for (const [value, text] of options) {
-				const label = document.createElement("label"),
-					input = document.createElement("input")
-				input.type = "radio"
-				input.name = name
-				input.value = value
-				input.checked = value === current
-				label.append(input, text)
-				group.append(label)
-			}
-			form.append(group)
-			return () =>
-				form.querySelector<HTMLInputElement>(`input[name="${name}"]:checked`)?.value ??
-				current
-		}
-		const width = choices(
+		// Direct one-click choices: radio groups for counts, a slider with − / + for height.
+		const width = gadgetRadio(
 			"Width in columns",
-			"width",
-			Array.from({ length: columns }, (_, i) => [String(i + 1), String(i + 1)]),
+			Array.from({ length: columns }, (_, i) => ({ name: String(i + 1), value: String(i + 1) })),
 			String(entry.config.span ?? (largeWidget(entry.visual.widget) ? 2 : 1))
 		)
-		const height = document.createElement("input"),
-			readout = document.createElement("output")
-		height.type = "range"
 		const minimum = Math.ceil(minimumWidgetHeight(entry.visual.widget))
-		height.min = String(minimum)
-		height.max = "720"
-		height.step = "1"
-		height.value = String(this.preferredHeight(entry))
-		const showHeight = () => (readout.textContent = `${height.value} px`)
-		showHeight()
-		height.addEventListener(EVENT_INPUT, showHeight, { signal: this.abort.signal })
-		const heightLabel = document.createElement("label")
-		heightLabel.append("Height in pixels", height, readout)
-		heightLabel.className = "cs-size-height"
-		form.append(heightLabel)
-		const column = choices(
+		const height = gadgetSlider("Height in pixels", {
+			min: minimum,
+			max: 720,
+			step: 1,
+			value: this.preferredHeight(entry),
+			unit: "px"
+		})
+		const column = gadgetRadio(
 			"Preferred column",
-			"column",
 			[
-				["", "Auto"],
-				...Array.from({ length: columns }, (_, i): [string, string] => [
-					String(i),
-					String(i + 1)
-				])
+				{ name: "Auto", value: "" },
+				...Array.from({ length: columns }, (_, i) => ({
+					name: String(i + 1),
+					value: String(i)
+				}))
 			],
 			entry.config.column === undefined ? "" : String(entry.config.column)
 		)
-		const shorter = this.button("Decrease height", () => {
-			height.value = String(Math.max(minimum, (height.valueAsNumber || minimum) - 24))
-			showHeight()
-		})
-		const taller = this.button("Increase height", () => {
-			height.value = String(Math.min(720, (height.valueAsNumber || minimum) + 24))
-			showHeight()
-		})
+		width.host.classList.add("cs-size-choices")
+		column.host.classList.add("cs-size-choices")
 		const apply = document.createElement("button")
 		apply.type = "submit"
 		apply.textContent = "Apply size"
+		apply.className = "cs-primary-action"
 		form.append(
-			shorter,
-			taller,
+			width.host,
+			height.host,
+			column.host,
 			apply,
 			this.button("Cancel", () => dialog.close())
 		)
@@ -1351,11 +1450,11 @@ export class ControlSurface {
 			if (!form.reportValidity()) {
 				return
 			}
-			this.resizeWidget(entry, Number(width()), height.valueAsNumber)
-			if (column() === "") {
+			this.resizeWidget(entry, Number(width.value()), height.value())
+			if (column.value() === "") {
 				delete entry.config.column
 			} else {
-				entry.config.column = Number(column())
+				entry.config.column = Number(column.value())
 			}
 			this.layout()
 			this.save()
@@ -1589,10 +1688,15 @@ export class ControlSurface {
 			entry.visual.active = true
 			void this.write(
 				entry,
-				entry.visual.widget === "button" ? (d.defaultValue ?? 1) : !entry.visual.value
+				entry.visual.widget === "button"
+					? (d.defaultValue ?? 1)
+					: entry.config.momentary || !entry.visual.value
 			)
 		} else {
 			entry.visual.active = false
+			if (entry.visual.widget === "toggle" && entry.config.momentary) {
+				void this.write(entry, false)
+			}
 		}
 		return true
 	}
@@ -2497,7 +2601,7 @@ export class ControlSurface {
 		} else if (entry.visual.widget === "button") {
 			void this.write(entry, entry.binding.descriptor.defaultValue ?? 1)
 		} else if (entry.visual.widget === "toggle") {
-			void this.write(entry, !value)
+			void this.write(entry, entry.config.momentary ? true : !value)
 		} else if (entry.visual.widget === "select" && entry.binding.descriptor.choices?.length) {
 			const choices = entry.binding.descriptor.choices,
 				index = choices.findIndex((c) => sameValue(c.value, value))
@@ -2599,9 +2703,12 @@ export class ControlSurface {
 				denormalize(d, gesture.startValue + (gesture.startY - y) / (fine ? 1600 : 160))
 			)
 		} else if (v.widget === "slider") {
-			void this.write(entry, denormalize(d, px))
+			const [position] = this.respond(gesture, [px], [gesture.startValue])
+			void this.write(entry, denormalize(d, position))
 		} else if (v.widget === "xy") {
-			void this.write(entry, [denormalize(d, px), denormalize(d, py)])
+			const current = Array.isArray(v.value) ? v.value.map((n) => normalize(d, n)) : [0, 0]
+			const [nx, ny] = this.respond(gesture, [px, py], current)
+			void this.write(entry, [denormalize(d, nx), denormalize(d, ny)])
 		} else if (v.widget === "range") {
 			const values = Array.isArray(v.value) ? [...v.value] : [d.min ?? 0, d.max ?? 1]
 			values[gesture.axis] = denormalize(d, px)
@@ -2631,6 +2738,14 @@ export class ControlSurface {
 			}
 		}
 	}
+	/** Relative response keeps the first touch's distance from the value on each axis. */
+	private respond(gesture: Gesture, touch: number[], current: number[]): number[] {
+		if (gesture.entry.config.response !== "relative") {
+			return touch
+		}
+		gesture.offset ??= touch.map((position, axis) => current[axis] - position)
+		return touch.map((position, axis) => clamp(position + gesture.offset![axis]))
+	}
 	pointerUp(id: number): void {
 		const gesture = this.gestures.get(id)
 		this.gestures.delete(id)
@@ -2652,6 +2767,13 @@ export class ControlSurface {
 			gesture.entry.visual.active = [...this.gestures.values()].some(
 				(g) => g.entry === gesture.entry
 			)
+			if (
+				gesture.entry.visual.widget === "toggle" &&
+				gesture.entry.config.momentary &&
+				!gesture.entry.visual.active
+			) {
+				void this.write(gesture.entry, false)
+			}
 			// Commit the final value even when a drag ends between animation frames.
 			if (gesture.entry.pending !== undefined) {
 				void this.flushEntry(gesture.entry)
@@ -2701,21 +2823,17 @@ export class ControlSurface {
 		title.textContent = "Add an XY pad"
 		form.method = "dialog"
 		form.append(title)
-		const selects = ["X parameter", "Y parameter"].map((text) => {
-			const label = document.createElement("label"),
-				select = document.createElement("select")
-			label.append(text, select)
-			for (const b of numeric) {
-				const o = document.createElement("option")
-				o.value = b.key
-				o.textContent = `${b.sourceLabel}: ${b.descriptor.label}`
-				select.append(o)
-			}
-			form.append(label)
+		const parameters = numeric.map((b) => ({
+			name: `${b.sourceLabel}: ${b.descriptor.label}`,
+			value: b.key
+		}))
+		const selects = ["X parameter", "Y parameter"].map((text, axis) => {
+			const select = gadgetSelect(text, parameters, numeric[axis]?.key ?? "")
+			form.append(select.host)
 			return select
 		})
 		const add = this.button("Add", () => {
-			const [x, y] = selects.map((s) => s.value)
+			const [x, y] = selects.map((s) => s.value())
 			if (!x || !y || x === y) {
 				return
 			}
@@ -2725,9 +2843,6 @@ export class ControlSurface {
 			dialog.close()
 		})
 		add.disabled = numeric.length < 2
-		if (numeric.length > 1) {
-			selects[1].selectedIndex = 1
-		}
 		form.append(
 			add,
 			this.button("Cancel", () => dialog.close())
@@ -2959,64 +3074,57 @@ export class ControlSurface {
 		title.id = `visualiser-${crypto.randomUUID()}`
 		dialog.setAttribute("aria-labelledby", title.id)
 		form.method = "dialog"
-		const select = (name: string) => {
-			const label = document.createElement("label"),
-				input = document.createElement("select")
-			label.append(name, input)
-			input.setAttribute("aria-label", name)
-			form.append(label)
-			return input
-		}
 		form.append(title)
-		const source = select("Data source"),
-			kind = select("Visualiser type"),
-			placement = select("Placement")
-		for (const item of this.visualiserSources) {
-			const option = document.createElement("option")
-			option.value = item.id
-			option.textContent = item.label
-			source.append(option)
-		}
-		const types = () => {
-			kind.replaceChildren()
-			for (const value of this.visualiserSources.find((item) => item.id === source.value)
-				?.kinds ?? []) {
-				const option = document.createElement("option")
-				option.value = value
-				option.textContent = value
-				kind.append(option)
+		const kindsOf = (id: string) =>
+			(this.visualiserSources.find((item) => item.id === id)?.kinds ?? []).map((value) => ({
+				name: value[0].toUpperCase() + value.slice(1),
+				value
+			}))
+		const source = gadgetSelect(
+			"Data source",
+			this.visualiserSources.map((item) => ({ name: item.label, value: item.id })),
+			this.visualiserSources[0]?.id ?? "",
+			(id) => {
+				// Each source offers its own kinds, so replace the type picker with a fresh one.
+				const next = gadgetSelect("Visualiser type", kindsOf(id), kindsOf(id)[0]?.value ?? "")
+				kind.host.replaceWith(next.host)
+				kind = next
 			}
-		}
-		types()
-		source.addEventListener(EVENT_CHANGE, types)
-		for (const value of ["widget", "background"]) {
-			const option = document.createElement("option")
-			option.value = value
-			option.textContent = value === "widget" ? "Widget" : "Background"
-			placement.append(option)
-		}
-		const pauseLabel = document.createElement("label"),
-			pause = document.createElement("input")
-		pause.type = "checkbox"
-		pause.checked = !!this.options.state.visualisersPaused
-		pauseLabel.className = "cs-visualiser-pause"
-		pauseLabel.append(pause, "Pause visualisers")
-		pause.addEventListener(EVENT_CHANGE, () => {
-			this.options.state.visualisersPaused = pause.checked
-			this.save()
-		})
-		form.append(pauseLabel)
+		)
+		let kind = gadgetSelect(
+			"Visualiser type",
+			kindsOf(source.value()),
+			kindsOf(source.value())[0]?.value ?? ""
+		)
+		const placement = gadgetRadio(
+			"Placement",
+			[
+				{ name: "Widget", value: "widget" },
+				{ name: "Background", value: "background" }
+			],
+			"widget"
+		)
+		const pause = gadgetSwitch(
+			"Pause visualisers",
+			!!this.options.state.visualisersPaused,
+			(checked) => {
+				this.options.state.visualisersPaused = checked
+				this.save()
+			}
+		)
+		pause.host.classList.add("cs-visualiser-pause")
+		form.append(source.host, kind.host, placement.host, pause.host)
 		const actions = document.createElement("div")
 		actions.className = "cs-visualiser-actions"
 		const add = this.button("Add visualiser", () => {
 			const options = {
-				sourceId: source.value,
-				kind: kind.value as SurfaceVisualiser["kind"]
+				sourceId: source.value(),
+				kind: kind.value() as SurfaceVisualiser["kind"]
 			}
 			if (!validVisualiser(options)) {
 				return
 			}
-			if (placement.value === "background") {
+			if (placement.value() === "background") {
 				this.options.state.background = {
 					...options,
 					opacity: options.kind === "notes" ? 0.32 : 0.22
@@ -3033,20 +3141,20 @@ export class ControlSurface {
 					height: 240
 				})
 			}
-			if (placement.value === "background") {
+			if (placement.value() === "background") {
 				this.updateBackground()
 			} else {
 				this.rebuild()
 			}
 			this.save()
 			dialog.close()
-			if (placement.value === "widget") {
+			if (placement.value() === "widget") {
 				this.showPage(this.entries.at(-1)?.page ?? 0)
 			}
 		})
-		add.disabled = !source.options.length
+		add.disabled = !this.visualiserSources.length
 		actions.append(add)
-		if (!source.options.length) {
+		if (!this.visualiserSources.length) {
 			const message = document.createElement("p")
 			message.textContent =
 				"Connect audio outputs or numeric controls to make data sources available."

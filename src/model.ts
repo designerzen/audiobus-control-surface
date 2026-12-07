@@ -263,6 +263,37 @@ export function bindingKey(componentId: string, controlId: string): string {
 export function panelKey(componentId: string): string {
 	return `panel:${componentId}`
 }
+export const MAX_STEPS = 48
+/** Gadgets whose response can be relative, so a touch never jumps the value. */
+export const RESPONSE_WIDGETS: WidgetType[] = ["slider", "xy"]
+/** Gadgets that can snap to evenly spaced positions. */
+export const STEP_WIDGETS: WidgetType[] = ["dial", "slider", "xy", "range"]
+export function validColor(value: unknown): value is string {
+	return typeof value === "string" && /^#[\da-f]{6}$/i.test(value)
+}
+/** Linear 0..1 RGB for a #rrggbb colour. */
+export function colorChannels(hex: string): number[] {
+	return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+}
+/**
+ * Apply a surface gadget's own name and snapping to its control's descriptor, as
+ * TouchOSC applies a control's label and grid without changing what it is bound to.
+ */
+export function gadgetDescriptor(
+	d: ControlDescriptor,
+	config: { label?: string; steps?: number },
+	widget: WidgetType
+): ControlDescriptor {
+	const label = config.label?.trim()
+	let next = label ? { ...d, label } : d
+	if (config.steps && STEP_WIDGETS.includes(widget) && d.scale !== "log") {
+		const [min, max] = bounds(d)
+		if (max > min) {
+			next = { ...next, step: (max - min) / (config.steps - 1) }
+		}
+	}
+	return next
+}
 export const TRIGGER_WIDGETS: WidgetType[] = ["button", "toggle", "pad"]
 /** Continuous gadgets whose value follows an assigned MIDI CC rather than its presses. */
 export const FOLLOW_WIDGETS: WidgetType[] = ["dial", "slider", "number", "rotation", "xy"]
@@ -356,6 +387,14 @@ export function validSurfaces(value: unknown): value is SurfaceState[] {
 						(Number.isInteger(w.column) && w.column >= 0 && w.column <= 31)) &&
 					(w.visualiser === undefined || validVisualiser(w.visualiser)) &&
 					(w.dial === undefined || validDialOptions(w.dial)) &&
+					(w.label === undefined ||
+						(typeof w.label === "string" && w.label.length <= 60)) &&
+					(w.color === undefined || validColor(w.color)) &&
+					(w.momentary === undefined || typeof w.momentary === "boolean") &&
+					(w.response === undefined || ["absolute", "relative"].includes(w.response)) &&
+					(w.steps === undefined ||
+						(Number.isInteger(w.steps) && w.steps >= 2 && w.steps <= MAX_STEPS)) &&
+					(w.locked === undefined || typeof w.locked === "boolean") &&
 					(w.trigger === undefined || validTrigger(w.trigger)) &&
 					(w.yTrigger === undefined || validTrigger(w.yTrigger))
 			)

@@ -165,6 +165,18 @@ export interface SurfaceWidget {
 	column?: number
 	/** Optional override for programmatically authored surfaces. */
 	dial?: DialOptions
+	/** Name shown on the gadget in place of the control's own label. */
+	label?: string
+	/** #rrggbb accent replacing the component's colour for this gadget. */
+	color?: string
+	/** Toggles stay on only while held. */
+	momentary?: boolean
+	/** Relative faders and XY pads move from their value instead of jumping to the touch. */
+	response?: "absolute" | "relative"
+	/** Snap continuous gadgets to this many evenly spaced positions. */
+	steps?: number
+	/** Locked gadgets cannot be moved, resized or removed while editing. */
+	locked?: boolean
 }
 export interface SurfaceConnection {
 	componentId: string

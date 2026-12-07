@@ -40,6 +40,8 @@ export interface WidgetVisual {
 	widget: WidgetType
 	sourceLabel: string
 	sourceId?: string
+	/** Linear RGB accent overriding the source colour. */
+	color?: number[]
 	active?: boolean
 	focused?: boolean
 	dial?: DialOptions
@@ -81,6 +83,7 @@ interface CachedWidget {
 	disabled: boolean | undefined
 	triggeredAt: number | undefined
 	color: number[]
+	accent: number[] | undefined
 	epoch: number
 }
 const COLORS: Record<SurfaceTheme, number[]> = {
@@ -1145,10 +1148,12 @@ export class GpuSurfaceRenderer {
 				cached.disabled !== w.descriptor.disabled ||
 				cached.triggeredAt !== w.triggeredAt ||
 				cached.color !== this.color ||
+				cached.accent !== w.color ||
 				!sameValue(cached.value, w.value)
 			if (changed) {
 				this.building = []
-				const theme = sourceTheme(w.sourceId ?? w.sourceLabel)
+				const source = sourceTheme(w.sourceId ?? w.sourceLabel)
+				const theme = w.color ? { ...source, accent: w.color } : source
 				this.drawingColor = theme.accent
 				this.drawingRotation = ((w.rotation ?? 0) * Math.PI) / 180
 				this.drawingPivot = [w.x + w.width / 2, w.y + w.height / 2]
@@ -1507,6 +1512,7 @@ export class GpuSurfaceRenderer {
 					disabled: d.disabled,
 					triggeredAt: w.triggeredAt,
 					color: this.color,
+					accent: w.color,
 					epoch
 				}
 				this.cache.set(w, cached)

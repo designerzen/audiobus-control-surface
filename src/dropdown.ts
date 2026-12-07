@@ -37,7 +37,11 @@ const paths: Record<string, string> = {
 	rotate: "M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5",
 	resize: "M8 20 20 8M13 20l7-7M18 20l2-2",
 	trigger: "M13 2 4 14h7l-1 8 9-12h-7l1-8z",
-	cancel: "M6 6l12 12M18 6 6 18"
+	cancel: "M6 6l12 12M18 6 6 18",
+	undo: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
+	redo: "M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13",
+	lock: "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4",
+	properties: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4"
 }
 
 /** Decorative icons never replace the visible, accessible action name. */

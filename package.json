@@ -25,6 +25,9 @@
 		"test:browser": "node tests/browser-smoke.mjs",
 		"test:envelope": "node tests/envelope-browser.mjs"
 	},
+	"dependencies": {
+		"accessible-gadgets": "github:designerzen/accessible-gadgets"
+	},
 	"devDependencies": {
 		"@webgpu/types": "0.1.74",
 		"playwright": "1.65.2",
