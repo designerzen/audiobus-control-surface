@@ -1,7 +1,37 @@
 import type { ControlChoice, ControlDescriptor, WidgetType } from "./types"
 
+/** Beyond this many, choices read better as a slider than as pages of buttons. */
+const MAX_DIRECT_CHOICES = 24
+
+/** Plain numbers in even steps, such as MIDI note or controller lists, as slider bounds */
+function evenRange(choices: ControlChoice[]) {
+	const values = choices.map((choice) => choice.value)
+	if (
+		values.length < 2 ||
+		choices.some(
+			(choice) => typeof choice.value !== "number" || choice.label !== String(choice.value)
+		)
+	) {
+		return undefined
+	}
+	const numbers = values as number[]
+	const step = numbers[1] - numbers[0]
+	if (
+		!(step > 0) ||
+		numbers.some((value, index) => index && value - numbers[index - 1] !== step)
+	) {
+		return undefined
+	}
+	return { min: numbers[0], max: numbers[numbers.length - 1], step }
+}
+
 /** Numeric performance controls never require opening a picker or typing a numeric value. */
 export function directDescriptor(d: ControlDescriptor): ControlDescriptor {
+	const range =
+		d.choices && d.choices.length > MAX_DIRECT_CHOICES ? evenRange(d.choices) : undefined
+	if (range) {
+		return { ...d, ...range, widget: "slider", choices: undefined }
+	}
 	if (
 		d.choices?.length &&
 		(d.widget === "number" ||
@@ -30,7 +60,7 @@ export function directDescriptor(d: ControlDescriptor): ControlDescriptor {
 		max! >= min!
 	) {
 		const count = Math.floor((max! - min!) / step) + 1
-		if (count <= 128) {
+		if (count <= MAX_DIRECT_CHOICES) {
 			return {
 				...d,
 				widget: "radio",
