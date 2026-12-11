@@ -181,6 +181,7 @@ export class ControlSurface {
 	private movingLabel = ""
 	private cancelLayoutGesture?: () => void
 	private frame = 0
+	private wake?: () => void
 	private poll = 0
 	private height = 120
 	private stageWidth = 640
@@ -471,6 +472,12 @@ export class ControlSurface {
 		this.resize.observe(this.toolbar)
 		this.intersection = new IntersectionObserver((entries) => {
 			this.visible = entries.some((e) => e.isIntersecting)
+			if (this.visible) {
+				this.wake?.()
+			} else {
+				cancelAnimationFrame(this.frame)
+				this.frame = 0
+			}
 		})
 		this.intersection.observe(this.element)
 		const listen = (type: string, listener: EventListener) =>
@@ -527,6 +534,10 @@ export class ControlSurface {
 			() => {
 				if (document.hidden) {
 					this.releasePointers()
+					cancelAnimationFrame(this.frame)
+					this.frame = 0
+				} else {
+					this.wake?.()
 				}
 			},
 			{ signal: this.abort.signal }
@@ -536,7 +547,8 @@ export class ControlSurface {
 		void this.initialize()
 		this.poll = window.setInterval(() => void this.refresh(), 160)
 		const loop = (time: number) => {
-			if (this.disposed) {
+			this.frame = 0
+			if (this.disposed || !this.visible || document.hidden) {
 				return
 			}
 			if (this.visible && !document.hidden && !this.xr && !this.enteringXR) {
@@ -596,9 +608,14 @@ export class ControlSurface {
 			if (this.visible && !document.hidden && !this.xr) {
 				this.updateFeedback()
 			}
-			this.frame = requestAnimationFrame(loop)
+			this.wake?.()
 		}
-		this.frame = requestAnimationFrame(loop)
+		this.wake = () => {
+			if (!this.frame && !this.disposed && this.visible && !document.hidden) {
+				this.frame = requestAnimationFrame(loop)
+			}
+		}
+		this.wake()
 	}
 	private updateBeat(): void {
 		this.renderer?.setBeatPosition(
@@ -865,14 +882,17 @@ export class ControlSurface {
 							return Promise.all([a, b]).then(() => {})
 						}
 					},
-					subscribe(listener) {
-						const a = x.subscribe?.(listener),
-							b = y.subscribe?.(listener)
-						return () => {
-							a?.()
-							b?.()
-						}
-					}
+					subscribe:
+						x.subscribe && y.subscribe
+							? (listener) => {
+									const a = x.subscribe!(listener),
+										b = y.subscribe!(listener)
+									return () => {
+										a()
+										b()
+									}
+								}
+							: undefined
 				}
 			}
 			const unavailable = !binding || (!!config.yKey && !bindings.has(config.yKey))
@@ -2299,8 +2319,13 @@ export class ControlSurface {
 	}
 
 	private refresh(): void {
+		if (!this.visible || document.hidden) {
+			return
+		}
 		for (const entry of this.entries) {
-			entry.dirty = true
+			if (!entry.binding.subscribe) {
+				entry.dirty = true
+			}
 		}
 		if (this.visible && !document.hidden) {
 			this.updateFeedback()
