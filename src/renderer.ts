@@ -335,6 +335,11 @@ const ATLAS_ROWS = Math.ceil(GLYPHS.length / 16)
 const glyphIndex = (character: string) => GLYPH_INDEX.get(character) ?? GLYPH_FALLBACK
 
 /** One instanced pipeline for widget geometry and atlas text. No per-widget GPU objects. */
+/** The surface still works without WebGPU, using plain controls, so this is not worth showing. */
+export class WebGpuUnavailableError extends Error {
+	override name = "WebGpuUnavailableError"
+}
+
 export class GpuSurfaceRenderer {
 	private buffer: GPUBuffer
 	private uniform: GPUBuffer
@@ -440,7 +445,7 @@ export class GpuSurfaceRenderer {
 				xrCompatible: true
 			} as GPURequestAdapterOptions)) ?? (await navigator.gpu.requestAdapter())
 		if (!adapter) {
-			throw new Error("No WebGPU adapter is available")
+			throw new WebGpuUnavailableError("No WebGPU adapter is available")
 		}
 		const device = await adapter.requestDevice(),
 			context = canvas.getContext("webgpu")

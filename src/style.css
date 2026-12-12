@@ -1087,6 +1087,11 @@
 	background: #112438;
 	overflow-wrap: anywhere;
 	cursor: pointer;
+	container-type: inline-size;
+}
+/* Shrink a label to fit a narrow tile before it breaks mid-word, as "sawtooth" did on phones. */
+.cs-choice-grid > label > span {
+	font-size: clamp(0.75em, 20cqi, 1em);
 }
 .cs-choice-grid > label[hidden],
 .cs-choice-navigation[hidden] {

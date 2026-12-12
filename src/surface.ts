@@ -783,7 +783,8 @@ export class ControlSurface {
 			this.element.classList.add("cs-gpu-ready")
 		} catch (error) {
 			if (!this.disposed) {
-				this.status.textContent = String(error)
+				this.status.textContent =
+					(error as Error)?.name === "WebGpuUnavailableError" ? "" : String(error)
 				this.element.classList.remove("cs-gpu-ready")
 			}
 		}
@@ -2262,7 +2263,9 @@ export class ControlSurface {
 			r.compact = r.height * scale < 100
 			entry.element.classList.toggle("cs-compact", r.compact)
 			entry.element.title = r.compact ? entry.binding.descriptor.label : ""
-			r.choices?.resize(r.width - 16, r.height - 40, scale)
+			if (r.choices) {
+				r.choices.resize(r.width - 16, r.height - choiceChrome(r.choices.element), scale)
+			}
 			const grid = entry.element.querySelector<HTMLElement>(".cs-note-grid")
 			if (grid) {
 				r.musicView = resizeMusicGrid(grid, r.width, r.height, scale)
@@ -3387,4 +3390,19 @@ export class ControlSurface {
 		this.toolbar.remove()
 		this.element.remove()
 	}
+}
+
+/** Height the gadget's padding, title and gap take from its choice grid; 40 before it is laid out. */
+function choiceChrome(panel: HTMLElement): number {
+	const host = panel.parentElement
+	if (!host?.offsetHeight) {
+		return 40
+	}
+	const style = getComputedStyle(host),
+		title = panel.previousElementSibling as HTMLElement | null
+	return (
+		parseFloat(style.paddingTop) +
+		parseFloat(style.paddingBottom) +
+		(title ? title.offsetHeight + (parseFloat(style.rowGap) || 0) : 0)
+	)
 }

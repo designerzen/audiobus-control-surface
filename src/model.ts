@@ -247,6 +247,10 @@ export function formatValue(d: ControlDescriptor, value: ControlValue | undefine
 		return choice.label
 	}
 	if (typeof value === "number") {
+		// A 0..1 value labelled "%" reads as a whole percentage, as people expect.
+		if (d.unit === "%" && (d.max ?? 1) <= 1) {
+			return `${Math.round(value * 100)}%`
+		}
 		return `${Number(value.toFixed(3))}${d.unit ? ` ${d.unit}` : ""}`
 	}
 	if (typeof value === "boolean") {
