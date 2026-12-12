@@ -683,8 +683,21 @@ export class ControlSurface {
 		button.addEventListener(EVENT_CLICK, run, { signal: this.abort.signal })
 		return button
 	}
-	private label(button: HTMLButtonElement, label: string, icon?: string): void {
-		button.replaceChildren(...(icon ? [menuIcon(icon), label] : [label]))
+	private label(button: HTMLButtonElement, label: string, icon?: string, visible = label): void {
+		const text = document.createElement("span")
+		text.className = "cs-button-label"
+		text.textContent = visible
+		button.replaceChildren(...(icon ? [menuIcon(icon), text] : [text]))
+		if (icon) {
+			// Narrow toolbars show only the icon, so keep the name as a tooltip.
+			button.title = label
+		}
+		// The visible text may be shortened; the accessible name never is.
+		if (visible !== label) {
+			button.setAttribute("aria-label", label)
+		} else {
+			button.removeAttribute("aria-label")
+		}
 	}
 	private pressure(event: PointerEvent): number {
 		const value = contactPressure(
@@ -3001,7 +3014,7 @@ export class ControlSurface {
 		const current = this.options.state.background,
 			kind = current?.kind ?? "off"
 		const label = kind[0].toUpperCase() + kind.slice(1)
-		this.label(this.visualiserCycle, `Visualiser: ${label}`, "visualiser")
+		this.label(this.visualiserCycle, `Visualiser: ${label}`, "visualiser", label)
 		this.visualiserCycle.title = current
 			? `${label}: ${this.visualiserSources.find((source) => source.id === current.sourceId)?.label ?? "Unavailable source"}`
 			: "Visualiser off"

@@ -16,6 +16,7 @@
 }
 .cs-toolbar {
 	position: relative;
+	container: cs-toolbar / inline-size;
 	flex-wrap: wrap;
 	width: 100%;
 	min-width: 0;
@@ -111,14 +112,63 @@
 	background: color-mix(in srgb, white 12%, var(--col-accent, #2effb3));
 	border-color: transparent;
 }
+/* The menu is a toolbar button like the rest, not a bare glyph floating between them. */
 .cs-toolbar > .cs-settings > button {
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: var(--radius-sm, 8px);
+	display: inline-grid;
+	place-items: center;
+	inline-size: var(--cs-target, 44px);
+	block-size: var(--cs-target, 44px);
 	padding: 0;
+	color: inherit;
+	background: var(--col-surface-raised, #101f2b);
+	border: 1px solid var(--col-line, color-mix(in srgb, currentColor 24%, transparent));
+	border-radius: var(--radius-sm, 8px);
+	cursor: pointer;
 }
 .cs-toolbar > .cs-settings > button:hover {
-	background: color-mix(in srgb, currentColor 10%, transparent);
+	background: color-mix(in srgb, currentColor 10%, var(--col-surface-raised, #101f2b));
+	border-color: color-mix(in srgb, currentColor 38%, transparent);
+}
+.cs-toolbar > .cs-settings > button svg {
+	width: 20px;
+	height: 20px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.8;
+	stroke-linecap: round;
+}
+/*
+ * The surface name is the one thing worth reading here. When space runs short,
+ * secondary actions drop to their icons before the name is truncated; their
+ * names stay available to tooltips and assistive tech.
+ */
+@container cs-toolbar (max-width: 40rem) {
+	.cs-toolbar > button:not(.cs-edit-toggle):has(> svg) {
+		padding: 0;
+		inline-size: var(--cs-target, 44px);
+	}
+	.cs-toolbar > button:not(.cs-edit-toggle):has(> svg) > .cs-button-label {
+		position: absolute;
+		inline-size: 1px;
+		block-size: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+}
+@container cs-toolbar (max-width: 24rem) {
+	.cs-toolbar > .cs-edit-toggle:not(.cs-primary-action) {
+		padding: 0;
+		inline-size: var(--cs-target, 44px);
+	}
+	.cs-toolbar > .cs-edit-toggle:not(.cs-primary-action) > .cs-button-label {
+		position: absolute;
+		inline-size: 1px;
+		block-size: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
 }
 .cs-fill {
 	display: flex;
