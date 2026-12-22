@@ -557,7 +557,7 @@
 	outline-offset: -1px;
 }
 .cs-properties-dialog {
-	min-width: min(360px, 95vw);
+	--dialog-width: 24rem;
 }
 .cs-properties {
 	display: grid;
@@ -570,22 +570,6 @@
 	justify-content: space-between;
 	gap: var(--cs-gap, 11px);
 	min-height: var(--cs-target, 44px);
-}
-.cs-properties-dialog > .cs-primary-action {
-	width: 100%;
-	min-height: var(--cs-target, 44px);
-	font: inherit;
-	font-weight: 700;
-	color: var(--col-on-accent, #04140f);
-	background: var(--col-accent, #2effb3);
-	border: 0;
-	border-radius: var(--radius-sm, 8px);
-	cursor: pointer;
-}
-@supports (color: color-contrast(white vs black, white)) {
-	.cs-properties-dialog > .cs-primary-action {
-		color: color-contrast(var(--col-accent, #2effb3) vs #04140f, white, black to AA);
-	}
 }
 .cs-swatch {
 	display: inline-block;
@@ -601,12 +585,23 @@
 	touch-action: none;
 	cursor: grab;
 }
-.cs-size-dialog {
-	color: #d6fff2;
-	background: #112438;
-	border: 1px solid #9bbfb7;
-	border-radius: 8px;
-	max-width: min(400px, 95vw);
+/*
+ * Every control-surface dialog is an ag-dialog. The app maps its tokens onto the host (ag-dialog.scss);
+ * standalone, these fallbacks give the same panel from the surface's own palette.
+ */
+.cs-size-dialog,
+.cs-add-dialog {
+	--dialog-width: 25rem;
+	--ag-surface: var(--col-surface, #112438);
+	--ag-text: var(--col-fg, #d6fff2);
+	--ag-border: var(--col-line, #9bbfb7);
+	--ag-accent: var(--col-accent, #2effb3);
+	--ag-on-accent: var(--col-on-accent, #04140f);
+}
+.cs-size-dialog ui-dialog-content,
+.cs-add-dialog ui-dialog-content {
+	width: min(var(--dialog-width), calc(100vw - 2rem));
+	max-height: calc(100dvh - 2rem);
 }
 .cs-size-dialog form,
 .cs-size-dialog label {
@@ -618,6 +613,16 @@
 .cs-size-dialog button {
 	font: inherit;
 	min-height: var(--cs-target, 44px);
+}
+/* The app draws the close glyph itself; this lower-specificity fallback covers standalone use. */
+:where(.cs-size-dialog, .cs-add-dialog) .close-icon::before {
+	content: "\d7" / "";
+	font-size: 1.5rem;
+}
+.cs-trigger-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--cs-gap, 11px);
 }
 .cs-size-choices {
 	display: flex;
@@ -1027,7 +1032,7 @@
 	grid-template-rows: auto minmax(0, 1fr);
 }
 .cs-visualiser-dialog {
-	min-width: min(320px, 90vw);
+	--dialog-width: 28rem;
 }
 .cs-visualiser-dialog select,
 .cs-visualiser-dialog input,
@@ -1044,11 +1049,6 @@
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 11px;
 }
-.cs-visualiser-dialog h2 {
-	margin: 0;
-	font-size: 1.25rem;
-	grid-column: 1 / -1;
-}
 .cs-visualiser-dialog label {
 	min-width: 0;
 }
@@ -1056,28 +1056,11 @@
 	width: 100%;
 	min-width: 0;
 }
-.cs-visualiser-dialog p,
-.cs-visualiser-actions {
+.cs-visualiser-dialog p {
 	grid-column: 1 / -1;
-}
-.cs-visualiser-actions {
-	display: flex;
-	gap: 11px;
-}
-.cs-visualiser-actions button {
-	flex: 1;
 }
 .cs-toolbar [hidden] {
 	display: none;
-}
-.cs-add-dialog {
-	color: var(--col-fg, #f5f4fc);
-	background: var(--col-bg, #100f19);
-	border: 1px solid var(--col-line, #777784);
-	border-radius: 12px;
-	max-width: min(32rem, calc(100vw - 32px));
-	max-height: calc(100dvh - 32px);
-	font: 1rem var(--font-family, system-ui, sans-serif);
 }
 .cs-add-choices {
 	display: grid;
@@ -1087,6 +1070,7 @@
 	display: flex;
 	align-items: center;
 	gap: 12px;
+	width: 100%;
 	min-height: 44px;
 	padding: 10px 12px;
 	font: inherit;
@@ -1095,17 +1079,6 @@
 	border: 1px solid var(--col-line, #777784);
 	border-radius: 6px;
 	text-align: left;
-}
-.cs-add-dialog :focus-visible {
-	outline: 3px solid var(--col-accent, #c5b9ff);
-	outline-offset: 2px;
-}
-.cs-add-dialog[open] {
-	display: grid;
-	gap: 11px;
-}
-.cs-add-dialog h2 {
-	margin: 0;
 }
 /* Radio semantics stay over their GPU faces; focusing must never reveal a second editor. */
 .cs-choice-panel {

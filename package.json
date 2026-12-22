@@ -18,6 +18,7 @@
 		"./dom": "./src/dom.ts",
 		"./dropdown": "./src/dropdown.ts",
 		"./dropdown.css": "./src/dropdown.css",
+		"./dialog": "./src/dialog.ts",
 		"./style.css": "./src/style.css"
 	},
 	"scripts": {

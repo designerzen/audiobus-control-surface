@@ -1,4 +1,5 @@
-import { EVENT_ABORT, EVENT_CLICK, EVENT_CLOSE, EVENT_KEY_DOWN } from "./events"
+import { createDialogGadget, onDialogClose, closeDialog } from "./dialog"
+import { EVENT_ABORT, EVENT_KEY_DOWN } from "./events"
 import { gadgetInput, gadgetSelect, gadgetSwitch } from "./gadgets"
 import { MAX_STEPS, RESPONSE_WIDGETS, STEP_WIDGETS } from "./model"
 import type { SurfaceWidget, WidgetType } from "./types"
@@ -22,6 +23,15 @@ export const GADGET_COLORS: ReadonlyArray<{ name: string; value: string }> = [
 ]
 const STEP_CHOICES = [2, 3, 4, 5, 6, 8, 9, 12, 13, 16, 17, 24, 25, MAX_STEPS]
 
+/** Keep typing in a dialog from reaching the surface's shortcuts; Escape still closes it. */
+export function keepKeysInside(dialog: HTMLElement): void {
+	dialog.addEventListener(EVENT_KEY_DOWN, (event) => {
+		if ((event as KeyboardEvent).key !== "Escape") {
+			event.stopPropagation()
+		}
+	})
+}
+
 export interface PropertiesOptions {
 	config: SurfaceWidget
 	widget: WidgetType
@@ -43,17 +53,20 @@ export interface PropertiesOptions {
  * properties: name, colour, button type, touch response, grid steps and lock. Each
  * change applies at once so the surface behind the dialog previews it.
  */
-export function propertiesDialog(options: PropertiesOptions): HTMLDialogElement {
+export function propertiesDialog(options: PropertiesOptions): HTMLElement {
 	const { config, widget, controlLabel } = options
 	const name = () => config.label?.trim() || controlLabel
-	const dialog = document.createElement("dialog"),
-		heading = document.createElement("h3"),
-		fields = document.createElement("div"),
-		done = document.createElement("button")
-	dialog.className = "cs-size-dialog cs-properties-dialog"
-	dialog.setAttribute("aria-labelledby", (heading.id = `cs-properties-${crypto.randomUUID()}`))
-	dialog.addEventListener(EVENT_KEY_DOWN, (event) => event.stopPropagation())
-	heading.textContent = `${name()} properties`
+	const {
+		host: dialog,
+		content,
+		title: heading
+	} = createDialogGadget({
+		title: `${name()} properties`,
+		className: "cs-size-dialog cs-properties-dialog",
+		closeOnOutsidePress: false
+	})
+	const fields = document.createElement("div")
+	keepKeysInside(dialog)
 	fields.className = "cs-properties"
 
 	const label = gadgetInput("Name", config.label ?? "", (value) => {
@@ -180,19 +193,15 @@ export function propertiesDialog(options: PropertiesOptions): HTMLDialogElement 
 		}).host
 	)
 
-	done.type = "button"
-	done.textContent = "Done"
-	done.className = "cs-primary-action"
-	done.addEventListener(EVENT_CLICK, () => dialog.close(), { signal: options.signal })
-	dialog.append(heading, fields, done)
-	dialog.addEventListener(
-		EVENT_CLOSE,
+	content.append(fields)
+	onDialogClose(
+		dialog,
 		() => {
 			dialog.remove()
 			options.closed()
 		},
 		{ once: true }
 	)
-	options.signal.addEventListener(EVENT_ABORT, () => dialog.close(), { once: true })
+	options.signal.addEventListener(EVENT_ABORT, () => closeDialog(dialog), { once: true })
 	return dialog
 }

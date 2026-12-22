@@ -18,7 +18,6 @@ import {
 	EVENT_FOCUS_OUT,
 	EVENT_CHANGE,
 	EVENT_CLICK,
-	EVENT_CLOSE,
 	EVENT_DRAG_START,
 	EVENT_DRAG_OVER,
 	EVENT_DROP,
@@ -49,7 +48,8 @@ import {
 	colorChannels,
 	gadgetDescriptor
 } from "./model"
-import { propertiesDialog } from "./properties"
+import { closeDialog, createDialogGadget, dialogCloser, onDialogClose, openDialog } from "./dialog"
+import { keepKeysInside, propertiesDialog } from "./properties"
 import { gadgetRadio, gadgetSelect, gadgetSlider, gadgetSwitch } from "./gadgets"
 import { widgetPoint } from "./model"
 import { playingLayout, minimumWidgetHeight } from "./layout"
@@ -67,6 +67,10 @@ import type {
 	SurfacePanel,
 	WidgetType
 } from "./types"
+
+/** The first control in a dialog body, so a dialog opens on it rather than on the title-bar close. */
+const FIRST_CONTROL =
+	"ui-dialog-content > :not([slot]) :is(input, button, select, textarea, [tabindex]:not([tabindex='-1']))"
 
 const largeWidget = (widget: string) =>
 	widget === "envelope" ||
@@ -290,7 +294,7 @@ export class ControlSurface {
 			},
 			{ signal: this.abort.signal }
 		)
-		const add = this.button("Add", () => this.addControls(add), "add")
+		const add = this.button("Add", () => this.addControls(), "add")
 		const arrange = this.button("Auto arrange", () => this.autoArrange(), "arrange")
 		this.undoButton = this.button("Undo", () => this.undo(), "undo")
 		this.redoButton = this.button("Redo", () => this.redo(), "redo")
@@ -631,7 +635,7 @@ export class ControlSurface {
 	}
 
 	private keydown(event: KeyboardEvent): void {
-		if (event.isComposing || (event.target as HTMLElement).closest("dialog")) {
+		if (event.isComposing || (event.target as HTMLElement).closest("ui-dialog-content")) {
 			event.stopPropagation()
 			return
 		}
@@ -1448,7 +1452,7 @@ export class ControlSurface {
 				this.layoutStatus.textContent = `${entry.binding.descriptor.label} is now a ${widget}`
 				// Behaviour options depend on the style, so reopen the inspector for it.
 				restyled = true
-				dialog.close()
+				closeDialog(dialog)
 			},
 			controlLabel,
 			componentColor: sourceTheme(entry.visual.sourceId ?? entry.visual.sourceLabel)
@@ -1469,19 +1473,38 @@ export class ControlSurface {
 			}
 		})
 		document.body.append(dialog)
-		dialog.showModal()
+		openDialog(dialog, dialog.querySelector<HTMLElement>(FIRST_CONTROL))
+	}
+	/** Show a dialog above the surface; it closes with the surface and runs `closed` after any close. */
+	private showDialog(dialog: HTMLElement, closed?: () => void, focus?: HTMLElement | null): void {
+		keepKeysInside(dialog)
+		document.body.append(dialog)
+		onDialogClose(
+			dialog,
+			() => {
+				dialog.remove()
+				closed?.()
+			},
+			{ once: true }
+		)
+		this.abort.signal.addEventListener(EVENT_ABORT, () => closeDialog(dialog), { once: true })
+		openDialog(dialog, focus ?? dialog.querySelector<HTMLElement>(FIRST_CONTROL))
 	}
 	private resizeDialog(entry: Entry): void {
 		if (!this.editing || this.disposed) {
 			return
 		}
-		const dialog = document.createElement("dialog"),
-			form = document.createElement("form"),
-			heading = document.createElement("h3")
-		dialog.className = "cs-size-dialog"
-		dialog.addEventListener(EVENT_KEY_DOWN, (event) => event.stopPropagation())
-		dialog.setAttribute("aria-label", `${entry.binding.descriptor.label} size`)
-		heading.textContent = `Resize ${entry.binding.descriptor.label}`
+		const {
+			host: dialog,
+			content,
+			addActions
+		} = createDialogGadget({
+			title: `Resize ${entry.binding.descriptor.label}`,
+			className: "cs-size-dialog",
+			closeOnOutsidePress: false
+		})
+		const form = document.createElement("form")
+		form.id = `cs-size-${crypto.randomUUID()}`
 		const columns = playingLayout(
 			this.stage.clientWidth || 640,
 			this.stage.getBoundingClientRect().width || 640
@@ -1518,15 +1541,11 @@ export class ControlSurface {
 		column.host.classList.add("cs-size-choices")
 		const apply = document.createElement("button")
 		apply.type = "submit"
+		apply.setAttribute("form", form.id)
 		apply.textContent = "Apply size"
 		apply.className = "cs-primary-action"
-		form.append(
-			width.host,
-			height.host,
-			column.host,
-			apply,
-			this.button("Cancel", () => dialog.close())
-		)
+		form.append(width.host, height.host, column.host)
+		addActions(apply, dialogCloser("Cancel"))
 		form.addEventListener(EVENT_SUBMIT, (event) => {
 			event.preventDefault()
 			if (!form.reportValidity()) {
@@ -1540,20 +1559,10 @@ export class ControlSurface {
 			}
 			this.layout()
 			this.save()
-			dialog.close()
+			closeDialog(dialog)
 		})
-		dialog.append(heading, form)
-		document.body.append(dialog)
-		dialog.addEventListener(
-			EVENT_CLOSE,
-			() => {
-				dialog.remove()
-				this.focusLayout(entry.config, "Resize")
-			},
-			{ once: true }
-		)
-		this.abort.signal.addEventListener(EVENT_ABORT, () => dialog.close(), { once: true })
-		dialog.showModal()
+		content.append(form)
+		this.showDialog(dialog, () => this.focusLayout(entry.config, "Resize"))
 	}
 	/** Assign the key or MIDI message that plays this gadget from hardware such as Cosmo Dots. */
 	private triggerDialog(entry: Entry): void {
@@ -1561,14 +1570,14 @@ export class ControlSurface {
 			return
 		}
 		const label = entry.binding.descriptor.label
-		const dialog = document.createElement("dialog"),
-			heading = document.createElement("h3"),
-			help = document.createElement("p"),
+		const { host: dialog, content } = createDialogGadget({
+			title: `Trigger ${label}`,
+			className: "cs-size-dialog cs-trigger-dialog",
+			closeOnOutsidePress: false
+		})
+		const help = document.createElement("ui-dialog-description"),
 			current = document.createElement("p"),
 			actions = document.createElement("div")
-		dialog.className = "cs-size-dialog cs-trigger-dialog"
-		dialog.setAttribute("aria-label", `${label} trigger`)
-		heading.textContent = `Trigger ${label}`
 		help.textContent =
 			"Choose Learn, then press a key, a Cosmo Dot or a MIDI pad, key or button. That input then plays this gadget only and no longer plays notes."
 		current.setAttribute("role", "status")
@@ -1622,28 +1631,16 @@ export class ControlSurface {
 			clear.disabled = !entry.config.trigger
 		}
 		actions.className = "cs-trigger-actions"
-		actions.append(
-			learn,
-			clear,
-			this.button("Done", () => dialog.close())
-		)
+		actions.append(learn, clear)
 		show()
-		dialog.append(heading, help, current, actions)
-		document.body.append(dialog)
-		dialog.addEventListener(
-			EVENT_CLOSE,
-			() => {
-				learning?.abort()
-				dialog.remove()
-				if (changed) {
-					this.rebuild()
-				}
-				this.focusLayout(entry.config, "Trigger")
-			},
-			{ once: true }
-		)
-		this.abort.signal.addEventListener(EVENT_ABORT, () => dialog.close(), { once: true })
-		dialog.showModal()
+		content.append(help, current, actions)
+		this.showDialog(dialog, () => {
+			learning?.abort()
+			if (changed) {
+				this.rebuild()
+			}
+			this.focusLayout(entry.config, "Trigger")
+		})
 	}
 	/** Assign the MIDI CC (one per axis of an XY pad) that a continuous gadget follows. */
 	private followDialog(entry: Entry): void {
@@ -1657,14 +1654,14 @@ export class ControlSurface {
 					["yTrigger", "Y"]
 				]
 			: [["trigger", ""]]
-		const dialog = document.createElement("dialog"),
-			heading = document.createElement("h3"),
-			help = document.createElement("p"),
+		const { host: dialog, content } = createDialogGadget({
+			title: `Control ${label}`,
+			className: "cs-size-dialog cs-trigger-dialog",
+			closeOnOutsidePress: false
+		})
+		const help = document.createElement("ui-dialog-description"),
 			current = document.createElement("p"),
 			actions = document.createElement("div")
-		dialog.className = "cs-size-dialog cs-trigger-dialog"
-		dialog.setAttribute("aria-label", `${label} control`)
-		heading.textContent = `Control ${label}`
 		help.textContent =
 			"Choose Learn, then move a knob, fader, stick, phone or any input that sends MIDI CC. Its value then moves this gadget."
 		current.setAttribute("role", "status")
@@ -1728,30 +1725,16 @@ export class ControlSurface {
 			clear.disabled = !entry.config.trigger && !entry.config.yTrigger
 		}
 		actions.className = "cs-trigger-actions"
-		actions.append(
-			...learns,
-			clear,
-			this.button("Done", () => dialog.close())
-		)
+		actions.append(...learns, clear)
 		show()
-		dialog.append(heading, help, current, actions)
-		document.body.append(dialog)
-		dialog.addEventListener(
-			EVENT_CLOSE,
-			() => {
-				learning?.abort()
-				dialog.remove()
-				if (changed) {
-					this.rebuild()
-				}
-				this.focusLayout(entry.config, "Control")
-			},
-			{ once: true }
-		)
-		this.abort.signal.addEventListener(EVENT_ABORT, () => dialog.close(), {
-			once: true
+		content.append(help, current, actions)
+		this.showDialog(dialog, () => {
+			learning?.abort()
+			if (changed) {
+				this.rebuild()
+			}
+			this.focusLayout(entry.config, "Control")
 		})
-		dialog.showModal()
 	}
 	/**
 	 * Play a gadget from its hardware trigger with the same feedback as a click.
@@ -2919,21 +2902,16 @@ export class ControlSurface {
 		this.layoutStatus.textContent = "Label added"
 	}
 	private addXY(): void {
-		const previousFocus =
-			document.activeElement instanceof HTMLElement &&
-			document.activeElement !== document.body
-				? document.activeElement
-				: null
 		const numeric = this.options.bindings.filter(
 			(b) =>
 				["dial", "slider", "number"].includes(b.descriptor.widget) && !b.descriptor.readOnly
 		)
-		const dialog = document.createElement("dialog"),
-			form = document.createElement("form"),
-			title = document.createElement("h2")
-		title.textContent = "Add an XY pad"
-		form.method = "dialog"
-		form.append(title)
+		const {
+			host: dialog,
+			content,
+			addActions
+		} = createDialogGadget({ title: "Add an XY pad", closeOnOutsidePress: false })
+		const form = document.createElement("form")
 		const parameters = numeric.map((b) => ({
 			name: `${b.sourceLabel}: ${b.descriptor.label}`,
 			value: b.key
@@ -2951,28 +2929,12 @@ export class ControlSurface {
 			this.options.state.widgets.push({ key: x, yKey: y, widget: "xy", span: 2 })
 			this.rebuild()
 			this.save()
-			dialog.close()
+			closeDialog(dialog)
 		})
 		add.disabled = numeric.length < 2
-		form.append(
-			add,
-			this.button("Cancel", () => dialog.close())
-		)
-		dialog.append(form)
-		document.body.append(dialog)
-		dialog.addEventListener(EVENT_KEY_DOWN, (event) => event.stopPropagation())
-		dialog.addEventListener(
-			EVENT_CLOSE,
-			() => {
-				dialog.remove()
-				if (previousFocus?.isConnected) {
-					previousFocus.focus()
-				}
-			},
-			{ once: true }
-		)
-		this.abort.signal.addEventListener(EVENT_ABORT, () => dialog.close(), { once: true })
-		dialog.showModal()
+		addActions(add, dialogCloser("Cancel"))
+		content.append(form)
+		this.showDialog(dialog)
 	}
 	private updateBackground(): void {
 		const options = this.options.state.background
@@ -3118,14 +3080,13 @@ export class ControlSurface {
 			this.visualiserLastSample = now
 		}
 	}
-	private addControls(trigger: HTMLButtonElement): void {
-		const dialog = document.createElement("dialog"),
-			title = document.createElement("h2"),
-			choices = document.createElement("div")
-		dialog.className = "cs-add-dialog"
-		title.id = `add-controls-${crypto.randomUUID()}`
-		title.textContent = "Add controls"
-		dialog.setAttribute("aria-labelledby", title.id)
+	private addControls(): void {
+		const { host: dialog, content } = createDialogGadget({
+			title: "Add controls",
+			className: "cs-add-dialog",
+			closeOnOutsidePress: false
+		})
+		const choices = document.createElement("div")
 		choices.className = "cs-add-choices"
 		for (const item of [
 			...(this.options.addControls ?? []).map((item) => ({ ...item, icon: "control" })),
@@ -3141,57 +3102,28 @@ export class ControlSurface {
 			{ label: "Add visualiser…", icon: "visualiser", action: () => this.addVisualiser() }
 		]) {
 			const choice = this.button(item.label, () => {
-				dialog.close()
+				closeDialog(dialog)
 				item.action()
 			})
 			choice.prepend(menuIcon(item.icon))
 			choices.append(choice)
 		}
-		dialog.append(
-			title,
-			choices,
-			this.button("Cancel", () => dialog.close())
-		)
-		dialog.addEventListener(EVENT_KEY_DOWN, (event) => event.stopPropagation())
-		dialog.addEventListener(
-			EVENT_CLOSE,
-			() => {
-				dialog.remove()
-				// Do not steal focus from a follow-on chooser opened by an action.
-				if (!document.querySelector("dialog[open]") && trigger.isConnected) {
-					trigger.focus()
-				}
-			},
-			{ once: true }
-		)
-		this.abort.signal.addEventListener(
-			EVENT_ABORT,
-			() => {
-				dialog.close()
-				dialog.remove()
-			},
-			{ once: true }
-		)
-		document.body.append(dialog)
-		dialog.showModal()
-		choices.querySelector("button")?.focus()
+		content.append(choices)
+		// The component returns focus to the Add button, unless a follow-on chooser has taken it.
+		this.showDialog(dialog, undefined, choices.querySelector("button"))
 	}
 
 	private addVisualiser(): void {
-		const previousFocus =
-			document.activeElement instanceof HTMLElement &&
-			document.activeElement !== document.body
-				? document.activeElement
-				: null
-		const dialog = document.createElement("dialog"),
-			form = document.createElement("form"),
-			title = document.createElement("h2")
-		dialog.className = "cs-size-dialog cs-visualiser-dialog"
-		title.textContent = "Data visualisers"
-		title.id = `visualiser-${crypto.randomUUID()}`
-		dialog.setAttribute("aria-labelledby", title.id)
-		form.method = "dialog"
-		form.append(title)
+		const {
+			host: dialog,
+			content,
+			addActions
+		} = createDialogGadget({
+			title: "Data visualisers",
+			className: "cs-size-dialog cs-visualiser-dialog",
+			closeOnOutsidePress: false
+		})
+		const form = document.createElement("form")
 		const kindsOf = (id: string) =>
 			(this.visualiserSources.find((item) => item.id === id)?.kinds ?? []).map((value) => ({
 				name: value[0].toUpperCase() + value.slice(1),
@@ -3235,8 +3167,6 @@ export class ControlSurface {
 		)
 		pause.host.classList.add("cs-visualiser-pause")
 		form.append(source.host, kind.host, placement.host, pause.host)
-		const actions = document.createElement("div")
-		actions.className = "cs-visualiser-actions"
 		const add = this.button("Add visualiser", () => {
 			const options = {
 				sourceId: source.value(),
@@ -3268,13 +3198,13 @@ export class ControlSurface {
 				this.rebuild()
 			}
 			this.save()
-			dialog.close()
+			closeDialog(dialog)
 			if (placement.value() === "widget") {
 				this.showPage(this.entries.at(-1)?.page ?? 0)
 			}
 		})
 		add.disabled = !this.visualiserSources.length
-		actions.append(add)
+		addActions(add)
 		if (!this.visualiserSources.length) {
 			const message = document.createElement("p")
 			message.textContent =
@@ -3282,32 +3212,17 @@ export class ControlSurface {
 			form.append(message)
 		}
 		if (this.options.state.background) {
-			actions.append(
+			addActions(
 				this.button("Remove background", () => {
 					this.options.state.background = null
 					this.updateBackground()
 					this.save()
-					dialog.close()
+					closeDialog(dialog)
 				})
 			)
 		}
-		actions.append(this.button("Close", () => dialog.close()))
-		form.append(actions)
-		dialog.append(form)
-		document.body.append(dialog)
-		dialog.addEventListener(EVENT_KEY_DOWN, (event) => event.stopPropagation())
-		dialog.addEventListener(
-			EVENT_CLOSE,
-			() => {
-				dialog.remove()
-				if (previousFocus?.isConnected) {
-					previousFocus.focus()
-				}
-			},
-			{ once: true }
-		)
-		this.abort.signal.addEventListener(EVENT_ABORT, () => dialog.close(), { once: true })
-		dialog.showModal()
+		content.append(form)
+		this.showDialog(dialog)
 	}
 	private async enterXR(): Promise<void> {
 		if (this.enteringXR) {
